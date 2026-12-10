@@ -14,6 +14,8 @@ interface Preview extends TableMeta {
   rows: string[][];
   shown: number;
   cap: number;
+  size_label?: string;
+  row_count?: number;
   error?: string;
 }
 
@@ -156,7 +158,10 @@ function RawView() {
             <div className="lib-meta">
               <b>{preview.label}</b>
               <span>{preview.file}</span>
-              <span>{preview.columns.length} 个字段</span>
+              <span>
+                {preview.columns.length} 个字段
+                {preview.size_label ? ` ${preview.size_label}，${(preview.row_count ?? 0).toLocaleString("zh-CN")}行` : ""}
+              </span>
               <span>展示 {preview.shown} 行</span>
             </div>
             <div className="lib-table-wrap">

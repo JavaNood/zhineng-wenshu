@@ -1,6 +1,7 @@
 """给前端三个资料面板用的只读内容：原始表预览、已编译知识、技能介绍。"""
 from __future__ import annotations
 
+from .config import DATA_DIR
 from .db import new_cursor
 from .ontology.loader import load_domains, load_entities, load_policies, load_relations
 from .semantic.loader import load_metrics, load_plans
@@ -29,6 +30,30 @@ def list_tables() -> list[dict]:
     return [dict(item) for item in TABLES]
 
 
+_STATS: dict[str, tuple[str, int]] = {}
+
+
+def _size_label(num_bytes: int) -> str:
+    mb = num_bytes / (1024 * 1024)
+    if mb >= 10:
+        return f"{round(mb)}MB"
+    text = f"{mb:.1f}".rstrip("0").rstrip(".")
+    return f"{text}MB"
+
+
+def _table_stats(table_id: str, filename: str) -> tuple[str, int]:
+    cached = _STATS.get(table_id)
+    if cached:
+        return cached
+    path = DATA_DIR / filename
+    size = _size_label(path.stat().st_size) if path.is_file() else ""
+    counted = run_sql(f"SELECT COUNT(*) AS n FROM {table_id}", cursor=new_cursor())
+    rows = counted.get("rows") or []
+    total = int(rows[0]["n"]) if rows and not counted.get("error") else 0
+    _STATS[table_id] = (size, total)
+    return _STATS[table_id]
+
+
 def preview_table(table_id: str) -> dict | None:
     known = {item["id"]: item for item in TABLES}
     meta = known.get(table_id)
@@ -45,7 +70,16 @@ def preview_table(table_id: str) -> dict | None:
             text = "" if record.get(name) is None else str(record.get(name))
             cells.append(text if len(text) <= 180 else text[:180] + "…")
         rows.append(cells)
-    return {**meta, "columns": columns, "rows": rows, "shown": len(rows), "cap": PREVIEW_CAP}
+    size, total = _table_stats(table_id, meta["file"])
+    return {
+        **meta,
+        "columns": columns,
+        "rows": rows,
+        "shown": len(rows),
+        "cap": PREVIEW_CAP,
+        "size_label": size,
+        "row_count": total,
+    }
 
 
 def _entity_card(entity: dict) -> dict:

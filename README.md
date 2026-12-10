@@ -44,14 +44,15 @@ PYTHONPATH=backend ./.venv/bin/python scripts/smoke_test.py
 PYTHONPATH=backend ./.venv/bin/python scripts/graph_smoke.py
 ```
 
-`smoke_test.py` 校验两层知识、认证指标、六位专家、DuckDB 只读拦截。`graph_smoke.py` 用假模型校验主图路由、专家并行、步数上限和官方 `tool_calls` 协议。
+`smoke_test.py` 校验两层知识、认证指标、六位分析专家和五位运营专家、DuckDB 只读拦截。`graph_smoke.py` 用假模型校验主图路由、专家并行、步数上限和官方 `tool_calls` 协议。
 
 ## 二、页面上能看到什么
 
-- 左上角标题下方是「本体」开关，字号与「移动天枢智能问数平台」相同。默认开启。这一轮还在回答时不能切换，切换只影响之后发出的问题。
-- 还没提问时，欢迎语中间显示当前状态：「已开启本体知识访问」或「已关闭本体知识访问能力，Agent回答可信度降低」。
+- 左上角标题下方是「知识编译」开关。默认开启。这一轮还在回答时不能切换，切换只影响之后发出的问题。请求里的字段仍叫 `ontology_enabled`。
+- 还没提问时，欢迎语中间显示当前状态：「已开启知识编译」或「已关闭知识编译，Agent回答可信度降低」。
 - 回答结束后不自动把这句状态放在该轮末尾。只有用户拨动开关，才出现在这一轮末尾。下一轮不自动继承。
-- 本体关闭的那一轮，气泡下方有红字「本轮回答未使用本体知识」。本体开着的轮次没有这句。
+- 知识编译关闭的那一轮，气泡下方有红字「本轮回答未使用知识编译」。开着的轮次没有这句。
+- 右上角有三个资料页：「原始数据」「知识编译内容」「Skill 介绍」。原始数据页展示企业日表和用户日表的字段数、文件大小、总行数，并预览前 100 行。
 - 每一轮结束显示 `输入 N tokens · 输出 N tokens`。下一行是「你还可以问我：」，三个问题各一类。分析轮等融合取消或改名完成后再出现；改名完成后开头是「专家已经生成好了」。点击问题只填进输入框。再提下一问后，上一轮的数字还在。
 - 模型下拉在右上角，白名单是 `deepseek-chat` 与 `deepseek-reasoner`，默认 `deepseek-reasoner`。
 - 灰色「思考」来自 `reasoning_content`。黑色步骤是模型写给用户的 `content`。工具名和参数走官方 `tool_calls`，页面上是单独的工具卡片。`finish` 只在服务端收口，不画成工具卡片。寒暄的回复是正文，不把 `finish` 的内部说明再印一遍。
@@ -62,7 +63,7 @@ PYTHONPATH=backend ./.venv/bin/python scripts/graph_smoke.py
 - 问数：`2026年6月30日，移动办公的注册企业数是多少？`
 - 分析：`2026年1季度和2季度的移动办公月活是多少，变化的原因是什么？有什么策略？`
 
-本体开启时，写 SQL 之前要先成功调用 `resolve_certified_metric` 和 `read_sql_plan`。本体关闭时，这两层工具不可用，先 `describe_schema` 再由模型自己写 SQL。数字是否不同不作为通过条件。
+知识编译开启时，写 SQL 之前要先成功调用 `resolve_certified_metric` 和 `read_sql_plan`。关闭时，这两层工具不可用，先 `describe_schema` 再由模型自己写 SQL。数字是否不同不作为通过条件。
 
 `report` 成功后回到主 Agent，由它判断下一步。需要解释时再 `list_analyze_subagent`、再 `dispatch`；只要数值时调用 `finish`。SQL、报告和派工不放在同一次回复里。代码不按问题里的关键词决定要不要分析。
 
@@ -110,7 +111,7 @@ DuckDB 视图：`enterprise_day`、`user_day`。
 
 ## 五、认证口径
 
-口径只存在 `semantic/certified_metrics.yaml`。提示词不预写公式。本体开启时，模型通过 `resolve_certified_metric` 读取。
+口径只存在 `semantic/certified_metrics.yaml`。提示词不预写公式。知识编译开启时，模型通过 `resolve_certified_metric` 读取。
 
 - 注册企业数：指定日期的 `enterprise_id` 去重
 - 通讯录成员数分段：同一天按 `enterprise_user_count` 是否达到 1 万分别去重

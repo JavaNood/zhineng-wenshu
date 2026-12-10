@@ -147,6 +147,10 @@ class _Fake:
             })]
         if "你好" in question and not names:
             return "你好，需要问数直接说。", [_call(self._seq, "finish", {"summary": "你好，需要问数直接说。"})]
+        if "有什么数据" in question and not names:
+            return "范围整理如下。", [_call(self._seq, "finish", {
+                "summary": "## 企业日\n一行一个企业。\n\n## 用户日\n一行一个用户的一天。",
+            })]
         if "resolve_certified_metric" not in names:
             return "先对齐认证指标和 SQL 规划。", [
                 _call(self._seq, "resolve_certified_metric", {"metric": "注册企业数"}),
@@ -255,6 +259,17 @@ async def _chat(fake: _Fake) -> None:
     assert not any(e["type"] == "tool_call" and e.get("tool") == "finish" for e in events)
     assert session.tokens["total"] > 0
     assert session.sub_results == []
+
+
+async def _scope_answer(fake: _Fake) -> None:
+    events, _session = await _run("有什么数据", fake)
+    types = [e["type"] for e in events]
+    assert any(e["type"] == "act" and e.get("text") == "范围整理如下。" for e in events)
+    answers = [e for e in events if e["type"] == "query_answer"]
+    assert len(answers) == 1
+    assert "一行一个企业" in answers[0]["text"]
+    assert "chat_answer" not in types
+    assert "final" not in types
 
 
 async def _merged_query(fake: _Fake) -> None:
@@ -832,6 +847,7 @@ async def main() -> None:
     original = llm.chat_stream
     try:
         await _chat(_Fake())
+        await _scope_answer(_Fake())
         await _merged_query(_Fake())
         await _analysis(_Fake())
         await _query_then_analysis(_Fake())

@@ -59,8 +59,9 @@ _COMMON_TOOLS = """
   寒暄时，正文写给用户听的那句话。是不是打招呼、为什么不查数，只写在思考里。summary 与正文相同，不要写「用户仅打招呼，已回应并说明」这类内部说明。suggestions 给空数组。
   数值已经用 report 展示过、并且你判断不需要专家解释时，下一次回复只调用 finish。正文留空，summary 与已报告的数值相同，不要把数字再写进正文。
   派过专家之后，必须等这一波专家结论返回再决定下一步。分析专家返回后，用户只要解释时才 finish；用户还要运营建议或策略时先 list_strategy_subagent。运营专家返回后才 finish。运营专家还没返回时不要 finish。
-  调用 finish 时，正文只写衔接句，不要把 summary 写进正文。分析收口告诉用户这几位专家已经分析完成，接下来汇总。策略收口使用实际返回的运营专家 title，接「已给出运营建议，我现在将整个回复汇总。」
-  summary 是给用户看的汇总结论。用 Markdown 二级标题把每个意图分成一块，标题独占一行，下面再写正文，不要合成一整段，不要贴专家原文：
+  没有派专家时，summary 就是给用户的回答，用 Markdown 写完整。问数据范围、有什么数据、口径时，把可查的数据和口径写进 summary。不要套「## 数据指标」「## 分析共识与分歧」「## 运营建议」。正文可以是一句引导，也可以留空。
+  派过专家时，正文只写衔接句，不要把 summary 写进正文。分析收口告诉用户这几位专家已经分析完成，接下来汇总。策略收口使用实际返回的运营专家 title，接「已给出运营建议，我现在将整个回复汇总。」
+  派过专家时，summary 用 Markdown 二级标题把每个意图分成一块，标题独占一行，下面再写正文，不要合成一整段，不要贴专家原文：
   ## 数据指标
   已经报告的指标、时间和数字。
   ## 分析共识与分歧
@@ -281,12 +282,12 @@ async def _emit_finish(state, tool, preface, content, emit, session) -> None:
     for pkt in state.get("worker_packets") or []:
         evidences.extend((pkt.get("sub") or {}).get("evidences") or [])
     if not state.get("has_sql") and not state.get("dispatched"):
-        # 寒暄的用户可见回复就是模型写在正文里的那一句。它已经按流式正文展示过。
-        # finish 的 summary 只作会话记忆。正文空着、前面也没有正文时，才用 summary 补这一句。
+        # 正文里已经说过的那一句不再重复。summary 若是另一段 Markdown，就作为回答渲染。
         spoken = (content or "").strip() or _latest_assistant(state.get("messages") or [])
-        if not spoken and summary:
-            await emit({"type": "chat_answer", "text": summary})
-            spoken = summary
+        if summary and summary != spoken:
+            await emit({"type": "query_answer", "text": summary, "evidences": evidences})
+            session.note_summary(summary)
+            return
         if spoken:
             session.note_summary(spoken)
         return

@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from .config import resolve_model, MODEL_WHITELIST, DEFAULT_MODEL, has_key
 from .db import init_db
 from .store.session import create_session, drop_session, get_session, live_session_ids
-from .agents.supervisor import orchestrate
+from .agents.orchestrator import orchestrate
 from .agents.fusion import build_fuse_ask, reply_error, run_fusion, run_rename
 from .skills.files import delete_session_dir, sweep_session_dirs
 from .skills.loader import get_skill

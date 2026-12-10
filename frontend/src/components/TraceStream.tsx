@@ -12,8 +12,8 @@ const TOOL_ICON: Record<string, string> = {
   read_sql_plan: "📚",
   describe_schema: "📚",
   list_skills: "🧭",
+  list_strategy_skills: "🧭",
   run_sql: "⚙️",
-  report: "📝",
   dispatch: "👥",
 };
 
@@ -56,7 +56,6 @@ function ToolBar({ item }: { item: ToolNode }) {
           <span className="tool-kind">工具</span>
           {item.tool}
         </div>
-        {item.detail && <div className="trace-tool-detail">{item.detail}</div>}
         {hasBody && (
           <>
             <button type="button" className="trace-sql-toggle" onClick={() => setShowBody((s) => !s)}>

@@ -34,6 +34,10 @@ SQL_IDLE_STOP = 8         # 再没有新 SQL 就停止该专家，避免空转�
 MAX_SUB_AGENTS = 3        # 分析意图最多派几个子 Agent（并行度对齐）
 PLAN_SOFT = 6             # 成功做完这么多步就提醒收拢
 PLAN_STEPS = 10           # 计划最多多少步；第 10 步做完后只写结论
+STRATEGY_MAX_SUB_AGENTS = 2   # 一轮运营专家人数
+STRATEGY_PLAN_SOFT = 3        # 运营专家建议收拢的步数
+STRATEGY_PLAN_STEPS = 6       # 运营专家计划硬上限
+STRATEGY_MAX_STEPS = 12       # 运营专家按模型回复计的上限
 RESULT_ROWS = 2000        # 查询结果回传和证据存档的同一上限。门店、月份、渠道、门店×月都在这个数以内
 
 

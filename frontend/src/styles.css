@@ -118,6 +118,12 @@ body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", 
 .expert-badge { font-size: 11px; font-weight: 600; color: #fff; background: var(--brand);
   border-radius: 8px; padding: 2px 8px; }
 .expert-conclusion { font-size: 13.5px; line-height: 1.75; }
+.expert-fold { border: 1px solid var(--line); border-left: 3px solid var(--brand);
+  background: #fafbff; border-radius: 10px; padding: 10px 14px; }
+.expert-fold-toggle { display: flex; align-items: center; gap: 8px; width: 100%;
+  border: none; background: transparent; padding: 0; cursor: pointer; text-align: left; }
+.expert-fold-name { font-weight: 600; font-size: 14px; color: var(--ink); }
+.expert-fold .expert-conclusion { margin-top: 10px; }
 
 /* Markdown 排版 */
 .md-body > :first-child { margin-top: 0; }
@@ -141,6 +147,12 @@ body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", 
 .consensus ul, .divergence ul { margin: 6px 0 0; padding-left: 20px; }
 .divergence { color: var(--warn); margin-top: 10px; }
 .summary-card { border-top: 1px solid var(--line); padding-top: 14px; }
+.summary-text h2 { font-size: 14px; margin: 14px 0 8px; padding: 6px 10px;
+  background: #f1f3f7; border-left: 3px solid var(--brand); border-radius: 6px; }
+.summary-text h2:first-child { margin-top: 0; }
+.suggestion-list { margin: 8px 0 0; padding-left: 18px; }
+.suggestion-list li { margin: 0 0 10px; }
+.suggestion-because { color: var(--muted); display: block; }
 .summary-text { line-height: 1.8; }
 
 /* 底部输入框 */

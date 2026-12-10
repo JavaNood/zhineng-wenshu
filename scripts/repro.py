@@ -3,7 +3,7 @@ import asyncio
 import sys
 import traceback
 
-from app.agents.supervisor import orchestrate
+from app.agents.orchestrator import orchestrate
 from app.store.session import create_session
 
 

@@ -45,6 +45,7 @@ def _card(path: Path, meta: dict, body: str) -> dict:
         "session_id": meta.get("session_id") or "",
         "parents": list(meta.get("parents") or []),
         "ancestors": list(meta.get("ancestors") or []),
+        "expert_kind": meta.get("expert_kind") or "analysis",
     }
 
 
@@ -112,18 +113,23 @@ def catalog_description(card: dict) -> str:
     return (text + " " + note).strip()
 
 
-def list_skills(session_id: str | None = None) -> list[dict]:
-    return [
-        {
+def list_skills(session_id: str | None = None, kind: str | None = "analysis") -> list[dict]:
+    """kind 为 analysis 时含基础分析专家和本会话融合专家。strategy 只含运营专家。"""
+    rows = []
+    for card in skills_for(session_id).values():
+        expert_kind = card.get("expert_kind") or "analysis"
+        if kind and expert_kind != kind:
+            continue
+        rows.append({
             "id": card["id"],
             "name": card["title"],
             "expert_role": card.get("expert_role", ""),
             "trigger": card.get("trigger", ""),
             "description": catalog_description(card),
             "scope": card.get("scope") or "base",
-        }
-        for card in skills_for(session_id).values()
-    ]
+            "expert_kind": expert_kind,
+        })
+    return rows
 
 
 def get_skill(skill_id: str, session_id: str | None = None) -> dict | None:

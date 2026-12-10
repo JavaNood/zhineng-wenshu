@@ -4,10 +4,14 @@ import json
 from ..skills import loader as skilllib
 
 
-def list_skills(session_id: str | None = None) -> str:
+def list_skills(session_id: str | None = None, kind: str = "analysis") -> str:
     items = [{"id": s["id"], "name": s["name"], "trigger": s["trigger"],
-              "description": s["description"]} for s in skilllib.list_skills(session_id)]
+              "description": s["description"]} for s in skilllib.list_skills(session_id, kind)]
     return json.dumps(items, ensure_ascii=False, indent=2)
+
+
+def list_strategy_skills(session_id: str | None = None) -> str:
+    return list_skills(session_id, "strategy")
 
 
 def skill_card(skill_id: str, session_id: str | None = None) -> str:

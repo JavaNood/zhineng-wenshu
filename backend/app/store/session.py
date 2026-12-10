@@ -1,7 +1,8 @@
 """会话存储：内存为主，落盘 JSON 快照供回看。
 
-一次打开页面直到刷新或关闭是一个会话。每一问的模型上下文是新的，
-融合技能留在 skills/_session/<session_id>/，不把上一问的结论带回模型。
+一次打开页面直到刷新或关闭是一个会话。每一问仍新开一张图。
+最近几条已确认事实留在 turns 里，下一问带给模型。
+融合技能留在 skills/_session/<session_id>/。
 """
 from __future__ import annotations
 import json
@@ -9,6 +10,22 @@ import time
 import uuid
 from pathlib import Path
 from ..config import RUNTIME_DIR
+
+TURN_KEEP = 4
+
+
+def _turn_filled(item: dict) -> bool:
+    return bool(
+        (item.get("report") or "").strip()
+        or (item.get("summary") or "").strip()
+        or (item.get("analysis") or "").strip()
+        or (item.get("suggestions") or "").strip()
+        or item.get("analyses")
+    )
+
+
+def _has_analysis(item: dict) -> bool:
+    return bool((item.get("analysis") or "").strip() or item.get("analyses"))
 
 
 class Session:
@@ -27,9 +44,11 @@ class Session:
         self.pending: str | None = None
         self.reply: dict | None = None
         self.ask: dict | None = None
+        self.turns: list[dict] = []
+        self._open_turn()
 
     def begin_question(self, question: str, model: str, ontology_enabled: bool) -> None:
-        """同一会话的下一问。清掉这一问的过程，保留已经写成文件的融合专家。"""
+        """同一会话的下一问。清掉这一问的过程，保留融合专家和已确认事实。"""
         self.question = question
         self.model = model
         self.ontology_enabled = ontology_enabled
@@ -41,7 +60,94 @@ class Session:
         self.pending = "question"
         self.reply = None
         self.ask = None
+        self._open_turn()
         self._persist()
+
+    def _open_turn(self) -> None:
+        self.turns.append({
+            "question": self.question,
+            "report": "",
+            "summary": "",
+            "analysis": "",
+            "suggestions": "",
+            "analyses": [],
+        })
+        self._trim_turns()
+
+    def _trim_turns(self) -> None:
+        filled = [item for item in self.turns if _turn_filled(item)]
+        current = self.turns[-1] if self.turns else None
+        kept = filled[-TURN_KEEP:]
+        if current is not None and current not in kept:
+            kept.append(current)
+        self.turns = kept
+
+    def note_report(self, text: str) -> None:
+        body = (text or "").strip()
+        if not body:
+            return
+        if not self.turns:
+            self._open_turn()
+        self.turns[-1]["report"] = body
+        self._trim_turns()
+        self._persist()
+
+    def note_summary(self, text: str) -> None:
+        body = (text or "").strip()
+        if not body:
+            return
+        if not self.turns:
+            self._open_turn()
+        self.turns[-1]["summary"] = body
+        self._trim_turns()
+        self._persist()
+
+    def note_analysis(self, text: str) -> None:
+        body = (text or "").strip()
+        if not body:
+            return
+        if not self.turns:
+            self._open_turn()
+        self.turns[-1]["analysis"] = body
+        self._trim_turns()
+        self._persist()
+
+    def note_analyses(self, items: list[dict]) -> None:
+        if not self.turns:
+            self._open_turn()
+        self.turns[-1]["analyses"] = list(items or [])
+        self._trim_turns()
+        self._persist()
+
+    def note_suggestions(self, text: str) -> None:
+        body = (text or "").strip()
+        if not body:
+            return
+        if not self.turns:
+            self._open_turn()
+        self.turns[-1]["suggestions"] = body
+        self._trim_turns()
+        self._persist()
+
+    def prior_facts(self) -> list[dict]:
+        filled = [item for item in self.turns if _turn_filled(item)]
+        return filled[-TURN_KEEP:]
+
+    def has_prior_analysis(self) -> bool:
+        """只认分析汇总或分析专家结论。寒暄回复不算。"""
+        return any(_has_analysis(item) for item in self.turns)
+
+    def latest_analysis_context(self) -> dict:
+        for item in reversed(self.turns):
+            if _has_analysis(item):
+                return item
+        return {}
+
+    def latest_report(self) -> str:
+        for item in reversed(self.prior_facts()):
+            if item.get("report"):
+                return item["report"]
+        return ""
 
     def add_event(self, ev: dict) -> None:
         ev = {"t": time.time(), **ev}
@@ -63,6 +169,7 @@ class Session:
             "tokens": self.tokens,
             "turn_tokens": self.turn_tokens,
             "ask": self.ask,
+            "turns": self.turns,
         }
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
 
@@ -102,6 +209,7 @@ class Session:
             "tokens": self.tokens,
             "turn_tokens": self.turn_tokens,
             "ask": self.ask,
+            "turns": self.turns,
         }
 
 

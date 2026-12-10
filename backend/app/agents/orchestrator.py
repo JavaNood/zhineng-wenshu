@@ -11,7 +11,6 @@ from langgraph.runtime import Runtime
 from langgraph.types import Send
 
 from ..config import MAX_PARALLEL
-from ..schemas import IntentPoint
 from ..skills import loader as skilllib
 from ..tools import sql_tool
 from . import executors
@@ -42,47 +41,30 @@ class OrchestratorState(TypedDict):
     has_sql: bool
     reported: bool
     dispatched: bool
-    why_nudged: bool
     selected_skills: list
     analysis_goal: str
     known_facts: Annotated[list[str], operator.add]
     evidences: Annotated[list[dict], operator.add]
     worker_packets: Annotated[list[dict], operator.add]
     packet_cursor: int
+    listed_kind: str
+    analysis_dispatched: bool
+    strategy_dispatched: bool
+    analysis_returned: bool
+    strategy_returned: bool
+    analysis_summary: str
+    dispatch_wave: str
+    upstream: str
 
 
-def build_groups(points: list[IntentPoint], question: str) -> list[dict]:
-    """连续问数点合并成一次取数；chat / analysis 各自独立成组。测试与回放仍用得到。"""
-    groups: list[dict] = []
-    qbuf: list[IntentPoint] = []
-
-    def flush_query() -> None:
-        if not qbuf:
-            return
-        merged_goal = "；".join(dict.fromkeys(
-            m.plan.goal for m in qbuf if m.plan and m.plan.goal)) or question
-        groups.append({"kind": "query", "goal": merged_goal, "skill_ids": []})
-        qbuf.clear()
-
-    for p in points:
-        if p.intent == "query":
-            qbuf.append(p)
-        else:
-            flush_query()
-            groups.append({
-                "kind": p.intent,
-                "goal": p.plan.goal if p.plan else "",
-                "skill_ids": list(p.plan.skill_ids) if p.plan else [],
-            })
-    flush_query()
-    return groups
-
-
-def _initial(question: str, model: str, ontology_enabled: bool = True, session_id: str | None = None) -> OrchestratorState:
+def _initial(question: str, model: str, ontology_enabled: bool = True, session=None) -> OrchestratorState:
+    session_id = getattr(session, "session_id", None)
+    prior = session.prior_facts() if session is not None else []
+    latest = session.latest_report() if session is not None else ""
     return {
         "question": question,
         "model": model,
-        "messages": initial_messages(question, ontology_enabled, session_id),
+        "messages": initial_messages(question, ontology_enabled, session_id, prior),
         "step": 0,
         "route": "",
         "pending": [],
@@ -96,13 +78,20 @@ def _initial(question: str, model: str, ontology_enabled: bool = True, session_i
         "has_sql": False,
         "reported": False,
         "dispatched": False,
-        "why_nudged": False,
         "selected_skills": [],
         "analysis_goal": "",
-        "known_facts": [],
+        "known_facts": [latest] if latest else [],
         "evidences": [],
         "worker_packets": [],
         "packet_cursor": 0,
+        "listed_kind": "",
+        "analysis_dispatched": False,
+        "strategy_dispatched": False,
+        "analysis_returned": bool(session.has_prior_analysis()) if session is not None else False,
+        "strategy_returned": False,
+        "analysis_summary": "",
+        "dispatch_wave": "",
+        "upstream": "",
     }
 
 
@@ -120,6 +109,7 @@ def fan_out(state: OrchestratorState):
             "model": state["model"],
             "known_facts_text": known,
             "ontology_enabled": bool(state.get("ontology_enabled", True)),
+            "upstream": state.get("upstream") or "",
             "ord": i,
         })
         for i, sid in enumerate(skills)
@@ -151,19 +141,25 @@ async def worker_node(state: dict, runtime: Runtime) -> dict:
     try:
         card = skilllib.get_skill(sid, session_id) or {}
         sname = card.get("title") or sid
-        await emit({"type": "agent_start", "skill_id": sid, "skill_name": sname})
+        kind = card.get("expert_kind") or "analysis"
+        await emit({
+            "type": "agent_start", "skill_id": sid, "skill_name": sname, "expert_kind": kind,
+        })
         cursor = sql_tool.new_cursor()
         sub, usage = await executors.run_skill_worker(
             sid, state["goal"], state["question"], state["model"], emit, cursor,
             known_facts=state.get("known_facts_text") or "",
             ontology_enabled=bool(state.get("ontology_enabled", True)),
-            context=runtime.context,
             session_id=session_id,
+            upstream=state.get("upstream") or "",
         )
-        packet = {"sub": sub.to_dict(), "usage": usage, "ord": state.get("ord", 0)}
+        data = sub.to_dict()
+        data["expert_kind"] = data.get("expert_kind") or kind
+        packet = {"sub": data, "usage": usage, "ord": state.get("ord", 0)}
         await emit({"type": "sub_done", "sub": packet["sub"]})
         return {"worker_packets": [packet]}
     except Exception as res:
+        kind = (skilllib.get_skill(sid, session_id) or {}).get("expert_kind") or "analysis"
         sub = {
             "skill_id": sid,
             "skill_name": sid,
@@ -171,6 +167,7 @@ async def worker_node(state: dict, runtime: Runtime) -> dict:
             "status": "error",
             "note": "已隔离，不影响其他专家",
             "evidences": [],
+            "expert_kind": kind,
         }
         await emit({"type": "sub_done", "sub": sub})
         return {"worker_packets": [{"sub": sub, "usage": {}, "ord": state.get("ord", 0)}]}
@@ -185,13 +182,25 @@ async def collect_workers(state: OrchestratorState, runtime: Runtime) -> dict:
         session.add_tokens(pkt.get("usage") or {})
         session.add_sub_result(pkt["sub"])
         subs.append(pkt["sub"])
+    wave = state.get("dispatch_wave") or "analysis"
     messages = list(state["messages"]) + [{
         "role": "user",
-        "content": dispatch_observation(subs),
+        "content": dispatch_observation(subs, wave),
     }]
+    if wave == "analysis":
+        session.note_analyses([
+            {
+                "name": item.get("skill_name") or item.get("skill_id") or "",
+                "conclusion": item.get("conclusion") or "",
+            }
+            for item in subs
+        ])
+    done = {"strategy_returned": True} if wave == "strategy" else {"analysis_returned": True}
     return {
         "packet_cursor": len(state["worker_packets"]),
         "messages": messages,
+        "dispatch_wave": "",
+        **done,
     }
 
 
@@ -231,7 +240,7 @@ OUTER_RECURSION_LIMIT = 200
 async def orchestrate(question: str, model: str, emit, session) -> None:
     enabled = bool(getattr(session, "ontology_enabled", True))
     await GRAPH.ainvoke(
-        _initial(question, model, enabled, getattr(session, "session_id", None)),
+        _initial(question, model, enabled, session),
         context={"emit": emit, "session": session},
         config={
             "max_concurrency": MAX_PARALLEL,

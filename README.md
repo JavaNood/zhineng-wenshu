@@ -64,7 +64,7 @@ PYTHONPATH=backend ./.venv/bin/python scripts/graph_smoke.py
 
 本体开启时，写 SQL 之前要先成功调用 `resolve_certified_metric` 和 `read_sql_plan`。本体关闭时，这两层工具不可用，先 `describe_schema` 再由模型自己写 SQL。数字是否不同不作为通过条件。
 
-只问数值时，`report` 成功后直接结束。原因类问题先把点名的数值 `report` 给用户，再 `list_skills`，再 `dispatch`。SQL、报告和派工不放在同一次回复里。
+`report` 成功后回到主 Agent，由它判断下一步。需要解释时再 `list_skills`、再 `dispatch`；只要数值时调用 `finish`。SQL、报告和派工不放在同一次回复里。代码不按问题里的关键词决定要不要分析。
 
 ## 四、目录
 
@@ -125,5 +125,5 @@ DuckDB 视图：`orders`、`items`、`target`、`d_date`、`d_cust`、`d_store`�
 - 子 Agent 并行不超过 3。单个专家按回复次数计，上限 30。计划控制在 6 步以内，最多 10 步。一步计划一次成功查询。做完 6 步提醒收拢，第 10 步后只写结论。计划还没做完时，连续 8 轮没有新 SQL 就停止该专家，改计划不算新 SQL，不伪造结论。超限停在已有证据上，不补写完成。谁先做完，卡片就先标成已完成。
 - SQL 只允许只读 `SELECT`。写操作在工具层拒绝。
 - 查询和报告只覆盖用户点名的指标、时间和维度。原因、变化、诊断交给专家，主 Agent 不用额外 SQL 自己拆。
-- 同一页面里连续提问共用一个 `session_id`。融合专家只留在这个会话的 `skills/_session/<session_id>/`。刷新或关闭页面时通知服务端删除。不把上一问的结论带回模型。
+- 同一页面里连续提问共用一个 `session_id`。下一问带上最近 4 条已确认事实（原问、报告、寒暄或汇总），不带工具轨迹。融合专家只留在这个会话的 `skills/_session/<session_id>/`。刷新或关闭页面时通知服务端删除。
 - 不预设业务数字，不用正则把某次演示答案写死。

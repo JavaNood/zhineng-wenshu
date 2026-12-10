@@ -89,13 +89,20 @@ function AgentCell({
 
 /** 被主 Agent 派出的分析专家：每栏独立状态与自身思路，无生硬大标题，自然续接主思维链。 */
 export function SubagentBoard({
-  agents, logs, trace,
+  agents, logs, trace, kind,
 }: {
   agents: Record<string, AgentCard>;
   logs: Record<string, StepLog[]>;
   trace: TraceItem[];
+  /** analysis 只渲染分析专家，strategy 只渲染运营专家。 */
+  kind?: "analysis" | "strategy";
 }) {
-  const list = Object.values(agents).filter((a) => a.skill_id !== "query");
+  const list = Object.values(agents).filter((a) => {
+    if (a.skill_id === "query") return false;
+    if (kind === "strategy") return a.expert_kind === "strategy";
+    if (kind === "analysis") return a.expert_kind !== "strategy";
+    return true;
+  });
   if (list.length === 0) return null;
   return (
     <section className="block agent-board">

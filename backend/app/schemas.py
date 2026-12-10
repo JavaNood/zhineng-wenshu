@@ -1,34 +1,9 @@
-"""内部数据结构：意图拆分、Plan、证据、子结论、汇聚结果。"""
+"""内部数据结构：证据、子结论、汇聚结果。"""
 from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
 from .config import RESULT_ROWS
-
-
-@dataclass
-class PlanStep:
-    step_id: str
-    action: str
-    depends_on: list[str] = field(default_factory=list)
-    query_spec: str = ""
-    output: str = ""
-
-
-@dataclass
-class Plan:
-    intent: str            # chat / query / analysis
-    goal: str
-    steps: list[PlanStep] = field(default_factory=list)
-    skill_ids: list[str] = field(default_factory=list)  # 分析意图选中的 Skill
-
-
-@dataclass
-class IntentPoint:
-    index: int
-    raw_text: str
-    intent: str            # chat / query / analysis
-    plan: Plan | None = None
 
 
 @dataclass
@@ -60,6 +35,7 @@ class SubResult:
     evidences: list[Evidence] = field(default_factory=list)
     status: str = "done"          # done / error / truncated
     note: str = ""
+    expert_kind: str = "analysis"
 
     def to_dict(self) -> dict:
         return {
@@ -68,6 +44,7 @@ class SubResult:
             "conclusion": self.conclusion,
             "status": self.status,
             "note": self.note,
+            "expert_kind": self.expert_kind or "analysis",
             "evidences": [e.to_dict() for e in self.evidences],
         }
 

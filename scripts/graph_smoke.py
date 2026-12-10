@@ -1,6 +1,6 @@
 """LangGraph 编排结构测试：不调真实 LLM。
 
-校验主图节点、问数点合并、专家并行汇聚、单专家异常隔离、step 上限，以及提示词正文长度未变。
+校验主图节点、专家并行汇聚、单专家异常隔离、step 上限，以及提示词仍要求模型自己判断要不要分析。
 """
 from __future__ import annotations
 import asyncio
@@ -11,22 +11,18 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
 
 from app import llm
-from app.agents import executors, orchestrator, react_graph
+from app.agents import executors, orchestrator
+from app.agents.fusion import build_fuse_ask
 from app.agents.main_react import MAIN_SYS
-from app.agents.merge import MERGE_SYS
-from app.agents.orchestrator import build_groups, orchestrate
-from app.agents.planner import PLANNER_SYS
-from app.agents.react_graph import QUERY_SYS, WORKER_SYS
-from app.agents.worker import run_skill_worker
+from app.agents.orchestrator import orchestrate
+from app.agents.plan_execute import WORKER_SYS, strategy_sys
 from app.config import MAX_PARALLEL, MAX_STEPS
 from app.db import init_db
-from app.schemas import IntentPoint, Plan
-from app.store.session import create_session
+from app.store.session import create_session, drop_session
 from app.tools import sql_tool
 
 
 def _prompts_unchanged() -> None:
-    assert "data_map" not in QUERY_SYS and "口径以工具返回为准" in QUERY_SYS
     assert WORKER_SYS.startswith("你是一位被派遣的分析专家") and "data_map" not in WORKER_SYS
     assert "resolve_certified_metric" in WORKER_SYS and "一次回复最多调用 4 个函数" in WORKER_SYS
     assert "```tools" not in WORKER_SYS and "```tools" not in MAIN_SYS
@@ -35,34 +31,25 @@ def _prompts_unchanged() -> None:
     assert "不是你的任务清单" in WORKER_SYS
     assert "不要把某一位专家的拆法写进 goal" in MAIN_SYS
     assert "不能让总步数超过第一次收下的计划" not in WORKER_SYS
-    assert "run_sql" in QUERY_SYS and "```sql" not in QUERY_SYS
-    assert len(MERGE_SYS) == 232 and MERGE_SYS.startswith("你是结果汇聚者")
-    assert len(PLANNER_SYS) == 960 and PLANNER_SYS.startswith("你是智能问数系统的规划器")
     assert MAIN_SYS.startswith("你是智能问数的主 Agent")
     assert "一次回复最多调用 4 个函数" in MAIN_SYS
-
-
-def _groups() -> None:
-    points = [
-        IntentPoint(0, "a", "query", Plan("query", "2025年销售额")),
-        IntentPoint(1, "b", "query", Plan("query", "2024年销售额")),
-        IntentPoint(2, "c", "chat", Plan("chat", "寒暄")),
-        IntentPoint(3, "d", "query", Plan("query", "订单量")),
-        IntentPoint(4, "e", "analysis", Plan(
-            "analysis", "解释下降", skill_ids=["value-price-breakdown", "customer-refund"])),
-    ]
-    groups = build_groups(points, "原问题")
-    assert [g["kind"] for g in groups] == ["query", "chat", "query", "analysis"]
-    assert groups[0]["goal"] == "2025年销售额；2024年销售额"
-    assert groups[3]["skill_ids"] == ["value-price-breakdown", "customer-refund"]
+    assert "report 成功后由你判断" in MAIN_SYS
+    assert "report 成功后本轮结束" not in MAIN_SYS
+    assert "本会话已确认事实" in MAIN_SYS
+    assert "不要为同一口径再 run_sql" in MAIN_SYS
+    assert "list_strategy_skills" in MAIN_SYS
+    assert "suggestions" in MAIN_SYS
+    strategy = strategy_sys(True)
+    assert strategy.startswith("你是一位被派遣的运营专家")
+    assert "控制在 3 步以内，最多 6 步" in strategy
+    assert "该专家的运营建议" in strategy
+    assert "广告投放" in strategy
 
 
 def _graph_shape() -> None:
     names = set(orchestrator.GRAPH.get_graph().nodes)
     assert {"main", "tools", "nudge", "worker", "collect_workers", "finish"} <= names
     assert "ontology" not in names
-    rnames = set(react_graph.REACT.get_graph().nodes)
-    assert {"agent", "sql", "reject", "ask", "truncate"} <= rnames
 
 
 def _call(fake_seq: list[int], name: str, arguments: dict) -> dict:
@@ -82,6 +69,18 @@ def _names(messages: list[dict]) -> list[str]:
         for call in message.get("tool_calls") or []:
             names.append((call.get("function") or {}).get("name") or "")
     return names
+
+
+def _asked(messages: list[dict]) -> str:
+    """当前问题。跳过已确认事实和融合专家名单。"""
+    for message in messages:
+        if message.get("role") != "user":
+            continue
+        text = message.get("content") or ""
+        if text.startswith("本会话已确认事实") or text.startswith("本会话已有的融合专家"):
+            continue
+        return text
+    return ""
 
 
 def _last_user(messages: list[dict]) -> str:
@@ -107,10 +106,19 @@ class _Fake:
             await on_reasoning("本步思考。")
         if sys_msg.startswith("你是智能问数的主 Agent"):
             assert tools and any(item["function"]["name"] == "run_sql" for item in tools)
-            question = messages[1]["content"]
+            question = _asked(messages)
             self.main_users.append(last)
             content, calls = self._main(question, messages)
             return {"content": content, "reasoning": "本步思考。", "tool_calls": calls, "usage": usage}
+        if sys_msg.startswith("你是一位被派遣的运营专家"):
+            user_blob = "\n".join(m.get("content") or "" for m in messages if m.get("role") == "user")
+            if "计划已记录" in user_blob or "计划已修订" in user_blob:
+                assert tools, "运营专家执行阶段必须带上 tools"
+            else:
+                assert not tools
+            self.worker_users.append(last)
+            content, calls = self._strategy_worker(messages)
+            return {"content": content, "reasoning": "", "tool_calls": calls, "usage": usage}
         if sys_msg.startswith("你是一位被派遣的分析专家"):
             user_blob = "\n".join(m.get("content") or "" for m in messages if m.get("role") == "user")
             blob = "\n".join(
@@ -182,6 +190,17 @@ class _Fake:
         return "按计划查这一步。", [_call(self._seq, "run_sql", {
             "sql": "SELECT SUM(实付金额)-SUM(退款金额) AS sales FROM orders",
         })]
+
+    def _strategy_worker(self, messages: list[dict]) -> tuple[str, list[dict]]:
+        last = messages[-1].get("content") or ""
+        if "先制定计划" in last:
+            return (
+                "```plan\n"
+                '{"steps":[{"n":1,"action":"核对上游结论里已经给出的缺口，不重复聚合总量"}]}\n```'
+            ), []
+        return (
+            "```conclusion\n按上游数字给出动作。\n## 该专家的运营建议\n把缺口最大的门店补到目标。\n```"
+        ), []
 
 
 async def _run(question: str, fake: _Fake) -> tuple[list[dict], object]:
@@ -256,8 +275,13 @@ async def _merged_query(fake: _Fake) -> None:
     assert "销售额" in answer["text"]
     assert answer["evidences"]
     assert not any(e["type"] == "agent_start" for e in events)
-    assert not any(e["type"] == "reasoning" and i > answer_at for i, e in enumerate(events))
-    assert events[answer_at + 1]["type"] == "tokens"
+    assert not any(e["type"] == "tool_call" and e.get("tool") in ("list_skills", "dispatch") for e in events)
+    assert any(
+        e["type"] == "act" and "数值已经回答完" in (e.get("text") or "") and i > answer_at
+        for i, e in enumerate(events)
+    )
+    assert [e["type"] for e in events].count("query_answer") == 1
+    assert events[-1]["type"] == "tokens"
 
 
 async def _analysis(fake: _Fake) -> None:
@@ -345,7 +369,7 @@ async def _step_cap() -> None:
         events.append(ev)
 
     init_db()
-    sub, usage = await run_skill_worker(
+    sub, usage = await executors.run_skill_worker(
         "value-price-breakdown", "解释下降", "为什么下降", "deepseek-chat",
         emit, sql_tool.new_cursor(),
     )
@@ -355,40 +379,6 @@ async def _step_cap() -> None:
     assert sub.evidences == []
     assert sum(1 for e in events if e["type"] == "step_log") == 0
     assert usage["total"] == 60
-
-
-async def _query_react() -> None:
-    async def emit(_ev):
-        return None
-
-    async def fake(messages, model=None, on_reasoning=None, on_content=None, tools=None):
-        assert tools and [item["function"]["name"] for item in tools] == ["run_sql"]
-        names = _names(messages)
-        if "run_sql" not in names:
-            return {
-                "content": "先查一行。",
-                "reasoning": "想一下。",
-                "tool_calls": [_call([0], "run_sql", {"sql": "SELECT 1 AS n"})],
-                "usage": {"prompt": 1, "completion": 1, "total": 2},
-            }
-        assert any(m.get("role") == "tool" for m in messages)
-        assistant = next(m for m in messages if m.get("role") == "assistant")
-        assert "reasoning_content" in assistant
-        assert assistant.get("tool_calls")
-        return {
-            "content": "```conclusion\n结果是 1。\n```",
-            "reasoning": "可以收口。",
-            "tool_calls": [],
-            "usage": {"prompt": 1, "completion": 1, "total": 2},
-        }
-
-    llm.chat_stream = fake
-    sub, _usage = await executors.run_query_point(
-        "一行", "查一行", "deepseek-chat", emit, sql_tool.new_cursor(),
-    )
-    assert sub.status == "done"
-    assert "结果是 1" in sub.conclusion
-    assert sub.evidences and sub.evidences[0].row_count == 1
 
 
 def _plan_revision() -> None:
@@ -472,11 +462,365 @@ def _plan_revision() -> None:
     assert _take_conclusion(mixed, False) == ""
 
 
+def _turn_ledger() -> None:
+    session = create_session("q0", "deepseek-chat")
+    try:
+        assert session.prior_facts() == []
+        session.note_summary("你好")
+        assert session.prior_facts()[0]["summary"] == "你好"
+        session.note_report("报告0")
+        for index in range(1, 6):
+            session.begin_question(f"q{index}", "deepseek-chat", True)
+            session.note_report(f"报告{index}")
+        facts = session.prior_facts()
+        assert [item["question"] for item in facts] == [f"q{index}" for index in range(2, 6)]
+        assert session.latest_report() == "报告5"
+        assert all(item["question"] != "q0" for item in session.turns)
+        session.note_summary("你好")
+        assert session.has_prior_analysis() is False
+    finally:
+        drop_session(session.session_id)
+
+
+class _Recall(_Fake):
+    """第二问已有销售额报告，直接派专家，不再查总量。"""
+
+    def __init__(self):
+        super().__init__()
+        self.first_main = None
+
+    def _main(self, question: str, messages: list[dict]) -> tuple[str, list[dict]]:
+        del question
+        if self.first_main is None:
+            self.first_main = [{"role": item.get("role"), "content": item.get("content")} for item in messages]
+        names = _names(messages)
+        last_user = _last_user(messages)
+        if last_user.startswith("工具 dispatch"):
+            return "专家结论已经齐了，开始汇总。", [_call(self._seq, "finish", {
+                "summary": "变化来自结构。",
+                "consensus": [{"point": "结构变化", "support": ["value-price-breakdown", "customer-refund"]}],
+                "divergences": [],
+            })]
+        if "list_skills" not in names:
+            return "两年销售额已经有了，我来选专家解释变化。", [_call(self._seq, "list_skills", {})]
+        if "dispatch" not in names:
+            return "派两位专家解释这个变化。", [_call(self._seq, "dispatch", {
+                "skills": ["value-price-breakdown", "customer-refund"],
+                "goal": "解释12年和13年销售额的变化。已报告：销售额已取到。",
+            })]
+        return "数值已经回答完。", [_call(self._seq, "finish", {"summary": "销售额已取到。"})]
+
+
+async def _followup_memory() -> None:
+    first = _Fake()
+    llm.chat_stream = first
+    events: list[dict] = []
+
+    async def emit(ev: dict):
+        events.append(ev)
+
+    session = create_session("12年和13年的销售额多少", "deepseek-chat")
+    try:
+        await orchestrate(session.question, "deepseek-chat", emit, session)
+        assert session.latest_report() == "销售额已取到。"
+        session.begin_question("变化的原因是什么", "deepseek-chat", True)
+        recall = _Recall()
+        llm.chat_stream = recall
+        follow: list[dict] = []
+
+        async def emit_follow(ev: dict):
+            follow.append(ev)
+
+        await orchestrate("变化的原因是什么", "deepseek-chat", emit_follow, session)
+        users = [item["content"] for item in (recall.first_main or []) if item["role"] == "user"]
+        assert users[0].startswith("本会话已确认事实")
+        assert "12年和13年的销售额多少" in users[0]
+        assert "销售额已取到。" in users[0]
+        assert users[-1] == "变化的原因是什么"
+        main_tools = [ev["tool"] for ev in follow if ev["type"] == "tool_call" and ev.get("skill_id") == "main"]
+        assert "run_sql" not in main_tools
+        assert "report" not in main_tools
+        assert main_tools.index("list_skills") < main_tools.index("dispatch")
+        initials = [text for text in recall.worker_users if text.startswith("原始问题")]
+        assert len(initials) == 2
+        assert all("销售额已取到。" in text and "禁止重复聚合同一总量" in text for text in initials)
+        assert all("解释12年和13年销售额的变化" in text for text in initials)
+        assert any(ev["type"] == "final" and ev["summary"] == "变化来自结构。" for ev in follow)
+    finally:
+        drop_session(session.session_id)
+
+
+def _tool_text(messages: list[dict]) -> str:
+    return "\n".join(m.get("content") or "" for m in messages if m.get("role") == "tool")
+
+
+def _at(events: list[dict], pred) -> int:
+    return next(i for i, event in enumerate(events) if pred(event))
+
+
+class _StrategyLoop(_Fake):
+    """同一句里既要变化、又要运营建议。"""
+
+    def _main(self, question: str, messages: list[dict]) -> tuple[str, list[dict]]:
+        names = _names(messages)
+        last_user = _last_user(messages)
+        if last_user.startswith("工具 dispatch") and "运营专家刚刚返回" in last_user:
+            return "我咨询了门店运营专家-小冉、渠道运营专家-小楷，他们给出的建议汇总如下。", [
+                _call(self._seq, "finish", {
+                    "summary": "两位分析专家都指向结构变化。",
+                    "consensus": [{"point": "结构变化", "support": ["value-price-breakdown", "customer-refund"]}],
+                    "divergences": [],
+                    "suggestions": [
+                        {"expert": "门店运营专家-小冉", "action": "补齐缺口最大的门店", "because": "上游指出结构变化"},
+                        {"expert": "渠道运营专家-小楷", "action": "稳住贡献下降的渠道", "because": "上游指出结构变化"},
+                    ],
+                })]
+        if last_user.startswith("工具 dispatch") and "分析专家刚刚返回" in last_user:
+            if "list_strategy_skills" not in names:
+                return "分析已经齐了。我先看一下有哪些运营专家。", [_call(self._seq, "list_strategy_skills", {})]
+            return "分析汇总：销售额变化来自结构。我派门店运营专家-小冉和渠道运营专家-小楷。", [
+                _call(self._seq, "dispatch", {
+                    "skills": ["store-ops", "channel-ops"],
+                    "goal": "基于销售额变化来自结构，给出运营建议。",
+                })]
+        if "resolve_certified_metric" not in names:
+            return "先对齐认证指标和 SQL 规划。", [
+                _call(self._seq, "resolve_certified_metric", {"metric": "销售额"}),
+                _call(self._seq, "read_sql_plan", {"metric": "销售额"}),
+            ]
+        if "run_sql" not in names:
+            return "按认证口径查数。", [_call(self._seq, "run_sql", {
+                "sql": "SELECT SUM(实付金额)-SUM(退款金额) AS sales FROM orders",
+            })]
+        if "report" not in names:
+            return "把查到的数值告诉用户。", [_call(self._seq, "report", {"text": "销售额已取到。"})]
+        if "list_skills" not in names:
+            text = "数值已经有了，接下来看有哪些分析专家。"
+            if "订单量" in question:
+                text = "对照上一年同期看订单量。接下来看有哪些分析专家。"
+            return text, [_call(self._seq, "list_skills", {})]
+        if names.count("dispatch") < 1:
+            return "选两个分析专家解释变化。", [_call(self._seq, "dispatch", {
+                "skills": ["value-price-breakdown", "customer-refund"],
+                "goal": "解释销售额变化",
+            })]
+        return "数值已经回答完。", [_call(self._seq, "finish", {"summary": "销售额已取到。"})]
+
+
+def _strategy_order(events: list[dict]) -> None:
+    report_at = _at(events, lambda e: e["type"] == "tool_call" and e.get("tool") == "report" and e.get("skill_id") == "main")
+    analysis_at = _at(events, lambda e: e["type"] == "tool_call" and e.get("tool") == "dispatch" and "小王" in (e.get("detail") or ""))
+    analysis_done = max(
+        i for i, e in enumerate(events)
+        if e["type"] == "sub_done" and e["sub"]["skill_id"] in ("value-price-breakdown", "customer-refund")
+    )
+    listed_at = _at(events, lambda e: e["type"] == "tool_call" and e.get("tool") == "list_strategy_skills" and e.get("title") != "未执行")
+    strategy_at = _at(events, lambda e: e["type"] == "tool_call" and e.get("tool") == "dispatch" and "小冉" in (e.get("detail") or ""))
+    strategy_done = max(
+        i for i, e in enumerate(events)
+        if e["type"] == "sub_done" and e["sub"]["skill_id"] in ("store-ops", "channel-ops")
+    )
+    final_at = _at(events, lambda e: e["type"] == "final")
+    assert report_at < analysis_at < analysis_done < listed_at < strategy_at < strategy_done < final_at
+    final = events[final_at]
+    assert final["summary"]
+    assert len(final.get("suggestions") or []) >= 1
+
+
+async def _strategy_same_turn() -> None:
+    fake = _StrategyLoop()
+    events, session = await _run(
+        "2024年和2025年销售额多少，变化的原因是什么，有什么策略", fake)
+    try:
+        _strategy_order(events)
+        opens = [text for text in fake.worker_users if "【上游材料】" in text]
+        assert len(opens) == 2
+        assert all("【分析汇总】" in text and "该专家的主要结论" in text for text in opens)
+        ask = build_fuse_ask(session)
+        assert ask is not None
+        ids = [item["skill_id"] for item in ask["options"] if item.get("kind") == "expert"]
+        assert ids == ["value-price-breakdown", "customer-refund"]
+        assert all((item.get("expert_kind") or "analysis") == "strategy"
+                   for item in session.sub_results if item["skill_id"] in ("store-ops", "channel-ops"))
+    finally:
+        drop_session(session.session_id)
+
+
+async def _strategy_compare_window() -> None:
+    fake = _StrategyLoop()
+    events, session = await _run("2025年的订单量是多少，有什么运营建议", fake)
+    try:
+        _strategy_order(events)
+        first_agent = _at(events, lambda e: e["type"] == "agent_start")
+        assert any(
+            e["type"] == "act" and "对照上一年同期" in (e.get("text") or "") and i < first_agent
+            for i, e in enumerate(events)
+        )
+    finally:
+        drop_session(session.session_id)
+
+
+class _NeedAnalysisFirst(_Fake):
+    def _main(self, question: str, messages: list[dict]) -> tuple[str, list[dict]]:
+        del question
+        names = _names(messages)
+        last_user = _last_user(messages)
+        blob = _tool_text(messages)
+        if last_user.startswith("工具 dispatch"):
+            return "分析专家已经齐了，开始汇总。", [_call(self._seq, "finish", {
+                "summary": "变化来自结构。",
+                "consensus": [{"point": "结构变化", "support": ["value-price-breakdown", "customer-refund"]}],
+                "divergences": [],
+            })]
+        if "还没有分析汇总" in blob and "list_skills" not in names:
+            return "还没有分析，我先看分析专家。", [_call(self._seq, "list_skills", {})]
+        if "list_strategy_skills" not in names:
+            return "用户要建议，我先看运营专家。", [_call(self._seq, "list_strategy_skills", {})]
+        if "dispatch" not in names:
+            return "派两位分析专家解释变化。", [_call(self._seq, "dispatch", {
+                "skills": ["value-price-breakdown", "customer-refund"],
+                "goal": "解释已报告销售额的变化。",
+            })]
+        return "数值已经回答完。", [_call(self._seq, "finish", {"summary": "销售额已取到。"})]
+
+
+async def _strategy_needs_analysis() -> None:
+    llm.chat_stream = _NeedAnalysisFirst()
+    events: list[dict] = []
+
+    async def emit(ev: dict):
+        events.append(ev)
+
+    session = create_session("12年和13年的销售额多少", "deepseek-chat")
+    try:
+        session.note_report("销售额已取到。")
+        assert session.has_prior_analysis() is False
+        session.begin_question("有什么运营建议", "deepseek-chat", True)
+        await orchestrate("有什么运营建议", "deepseek-chat", emit, session)
+        rejected = _at(events, lambda e: e["type"] == "tool_call" and e.get("tool") == "list_strategy_skills" and e.get("title") == "未执行")
+        listed = _at(events, lambda e: e["type"] == "tool_call" and e.get("tool") == "list_skills")
+        started = _at(events, lambda e: e["type"] == "agent_start")
+        assert "还没有分析汇总" in (events[rejected].get("detail") or "")
+        assert rejected < listed < started
+    finally:
+        drop_session(session.session_id)
+
+
+class _AdviceFollowup(_Fake):
+    def _main(self, question: str, messages: list[dict]) -> tuple[str, list[dict]]:
+        del question
+        names = _names(messages)
+        last_user = _last_user(messages)
+        if last_user.startswith("工具 dispatch") and "运营专家刚刚返回" in last_user:
+            return "我咨询了门店运营专家-小冉，建议汇总如下。", [_call(self._seq, "finish", {
+                "summary": "变化来自结构。",
+                "consensus": [],
+                "divergences": [],
+                "suggestions": [
+                    {"expert": "门店运营专家-小冉", "action": "补齐缺口最大的门店", "because": "上游指出结构变化"},
+                ],
+            })]
+        if "list_strategy_skills" not in names:
+            return "上一问的分析已经有了，我来看运营专家。", [_call(self._seq, "list_strategy_skills", {})]
+        if "dispatch" not in names:
+            return "我派门店运营专家-小冉。", [_call(self._seq, "dispatch", {
+                "skills": ["store-ops"],
+                "goal": "基于已有分析给出门店动作。",
+            })]
+        return "建议已经汇总。", [_call(self._seq, "finish", {"summary": "变化来自结构。"})]
+
+
+async def _strategy_from_prior_analysis() -> None:
+    fake = _AdviceFollowup()
+    llm.chat_stream = fake
+    events: list[dict] = []
+
+    async def emit(ev: dict):
+        events.append(ev)
+
+    session = create_session("销售额为什么变化", "deepseek-chat")
+    try:
+        session.note_report("销售额已取到。")
+        session.note_analysis("变化来自结构。")
+        session.note_analyses([{"name": "量价结构拆解专家-小王", "conclusion": "结构变化。\n## 该专家的主要结论\n结构变化。"}])
+        session.begin_question("有什么运营建议", "deepseek-chat", True)
+        await orchestrate("有什么运营建议", "deepseek-chat", emit, session)
+        main_tools = [ev["tool"] for ev in events if ev["type"] == "tool_call" and ev.get("skill_id") == "main" and ev.get("title") != "未执行"]
+        assert "run_sql" not in main_tools
+        assert "list_skills" not in main_tools
+        assert main_tools.index("list_strategy_skills") < main_tools.index("dispatch")
+        starts = [ev["skill_id"] for ev in events if ev["type"] == "agent_start"]
+        assert starts == ["store-ops"]
+        opens = [text for text in fake.worker_users if "【上游材料】" in text]
+        assert len(opens) == 1
+        assert "结构变化" in opens[0]
+        assert "该专家的主要结论" in opens[0]
+    finally:
+        drop_session(session.session_id)
+
+
+class _MixedDispatch(_Fake):
+    def _main(self, question: str, messages: list[dict]) -> tuple[str, list[dict]]:
+        del question
+        names = _names(messages)
+        blob = _tool_text(messages)
+        if "不能混入" in blob or "只能派刚列出的运营专家" in blob:
+            return "这次不派了。", [_call(self._seq, "finish", {"summary": "这次不派了。"})]
+        if "list_strategy_skills" not in names:
+            return "看运营专家。", [_call(self._seq, "list_strategy_skills", {})]
+        return "把分析和运营一起派。", [_call(self._seq, "dispatch", {
+            "skills": ["store-ops", "value-price-breakdown"],
+            "goal": "混合派工。",
+        })]
+
+
+async def _strategy_mixed_rejected() -> None:
+    llm.chat_stream = _MixedDispatch()
+    events: list[dict] = []
+
+    async def emit(ev: dict):
+        events.append(ev)
+
+    session = create_session("销售额为什么变化", "deepseek-chat")
+    try:
+        session.note_analysis("变化来自结构。")
+        session.begin_question("有什么运营建议", "deepseek-chat", True)
+        await orchestrate("有什么运营建议", "deepseek-chat", emit, session)
+        assert not any(ev["type"] == "agent_start" for ev in events)
+        rejected = next(ev for ev in events if ev["type"] == "tool_call" and ev.get("tool") == "dispatch")
+        assert rejected.get("title") == "未执行"
+        assert "不能混入" in (rejected.get("detail") or "") or "运营专家" in (rejected.get("detail") or "")
+    finally:
+        drop_session(session.session_id)
+
+
+def _fusion_skips_strategy() -> None:
+    class Both:
+        sub_results = [
+            {"skill_id": "value-price-breakdown", "skill_name": "量价结构拆解专家-小王", "expert_kind": "analysis"},
+            {"skill_id": "customer-refund", "skill_name": "客群与退款诊断专家-小陈", "expert_kind": "analysis"},
+            {"skill_id": "store-ops", "skill_name": "门店运营专家-小冉", "expert_kind": "strategy"},
+        ]
+
+    ask = build_fuse_ask(Both())
+    assert ask is not None
+    ids = [item["skill_id"] for item in ask["options"] if item.get("kind") == "expert"]
+    assert ids == ["value-price-breakdown", "customer-refund"]
+
+    class Only:
+        sub_results = [
+            {"skill_id": "store-ops", "skill_name": "门店运营专家-小冉", "expert_kind": "strategy"},
+        ]
+
+    assert build_fuse_ask(Only()) is None
+
+
 async def main() -> None:
     _prompts_unchanged()
-    _groups()
     _graph_shape()
     _plan_revision()
+    _turn_ledger()
+    _fusion_skips_strategy()
     init_db()
     original = llm.chat_stream
     try:
@@ -486,7 +830,12 @@ async def main() -> None:
         await _query_then_analysis(_Fake())
         await _isolated_failure(_Fake())
         await _step_cap()
-        await _query_react()
+        await _followup_memory()
+        await _strategy_same_turn()
+        await _strategy_compare_window()
+        await _strategy_needs_analysis()
+        await _strategy_from_prior_analysis()
+        await _strategy_mixed_rejected()
     finally:
         llm.chat_stream = original
     print("GRAPH SMOKE PASS")

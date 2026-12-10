@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQa, type AgentCard, type StepLog, type TimelineNode, type TraceItem } from "./hooks/useQa";
+import { useQa, type AgentCard, type StepLog, type Suggestion, type TimelineNode, type TraceItem } from "./hooks/useQa";
 import { ModelPicker } from "./components/ModelPicker";
 import { TraceStream } from "./components/TraceStream";
 import { SubagentBoard } from "./components/SubagentBoard";
@@ -24,6 +24,7 @@ interface PastTurn {
   error: string;
   timeline: TimelineNode[];
   dispatchAt: number;
+  strategyDispatchAt: number;
   agents: Record<string, AgentCard>;
   logs: Record<string, StepLog[]>;
   trace: TraceItem[];
@@ -31,6 +32,7 @@ interface PastTurn {
   consensus: any[];
   divergences: any[];
   summary: string;
+  suggestions: Suggestion[];
   tokens: TokenUsage | null;
   ontologyEnabled: boolean;
   /** 这一轮结束时冻结的本体状态。null 表示这一轮不显示状态句。 */
@@ -49,10 +51,10 @@ const METRIC_QUESTIONS = [
   "2024年3月的客单价是多少？",
 ];
 const ANALYSIS_QUESTIONS = [
-  "2023年1季度和2季度的销售额是多少，变化的原因是什么？",
-  "2025年1季度和2季度的订单量是多少，变化的原因是什么？",
-  "2024年销售额相对2023年变化的原因是什么？",
-  "2025年上半年毛利额相对去年同期变化的原因是什么？",
+  "2023年1季度和2季度的销售额是多少，变化的原因是什么？有什么策略？",
+  "2025年1季度和2季度的订单量是多少，变化的原因是什么？有什么策略？",
+  "2024年销售额相对2023年变化的原因是什么？有什么策略？",
+  "2025年上半年毛利额相对去年同期变化的原因是什么？有什么策略？",
 ];
 const CHAT_QUESTIONS = [
   "今天吃什么？",
@@ -73,6 +75,20 @@ function ontologyStatusText(on: boolean) {
   return on ? "已开启本体知识访问" : "已关闭本体知识访问能力，Agent回答可信度降低";
 }
 
+function ExpertFold({ agent }: { agent: AgentCard }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="expert-fold">
+      <button type="button" className="expert-fold-toggle" onClick={() => setOpen((o) => !o)}>
+        <span className="expert-badge">{agent.expert_kind === "strategy" ? "运营" : "分析"}</span>
+        <span className="expert-fold-name">{agent.skill_name}</span>
+        <span className="think-caret">{open ? "收起" : "展开"}</span>
+      </button>
+      {open && <Md className="expert-conclusion" text={fixTitle(agent.conclusion)} />}
+    </div>
+  );
+}
+
 function TurnThread(props: PastTurn & {
   busy: boolean;
   statusOn?: boolean | null;
@@ -86,8 +102,8 @@ function TurnThread(props: PastTurn & {
   followExpert?: { skillId: string; title: string } | null;
   onPick?: (text: string) => void;
 }) {
-  const { question, error, busy, timeline, dispatchAt, agents, logs, trace,
-    chatAnswer, consensus, divergences, summary, tokens, ontologyEnabled, statusOn,
+  const { question, error, busy, timeline, dispatchAt, strategyDispatchAt = 0, agents, logs, trace,
+    chatAnswer, summary, suggestions = [], tokens, ontologyEnabled, statusOn,
     askCard, askError, askStatus, onAskConfirm, onAskCancel, onOpenSkill,
     followups, followExpert, onPick } = props;
   const roster = Object.values(agents).filter((a) => a.skill_id !== "query");
@@ -96,15 +112,24 @@ function TurnThread(props: PastTurn & {
   const stillRunning = roster.some((a) => a.status === "waiting" || a.status === "running");
   const mainSpoke = Boolean(summary) || !busy;
   const conclusionsReady = hasExperts && !stillRunning && mainSpoke;
+  const strategyAt = strategyDispatchAt || 0;
   const beforeNodes = useMemo(
     () => (dispatchAt > 0 ? timeline.slice(0, dispatchAt) : timeline),
     [timeline, dispatchAt],
   );
-  const afterNodes = useMemo(
-    () => (dispatchAt > 0 ? timeline.slice(dispatchAt) : []),
-    [timeline, dispatchAt],
+  const midNodes = useMemo(
+    () => (dispatchAt > 0 && strategyAt > dispatchAt ? timeline.slice(dispatchAt, strategyAt) : []),
+    [timeline, dispatchAt, strategyAt],
   );
-  const showBot = busy || summary || hasExperts || timeline.length > 0 || chatAnswer;
+  const afterNodes = useMemo(
+    () => (strategyAt > dispatchAt ? timeline.slice(strategyAt) : (dispatchAt > 0 ? timeline.slice(dispatchAt) : [])),
+    [timeline, dispatchAt, strategyAt],
+  );
+  const folded = useMemo(
+    () => [...expertAgents].sort((a, b) => (a.expert_kind === "strategy" ? 1 : 0) - (b.expert_kind === "strategy" ? 1 : 0)),
+    [expertAgents],
+  );
+  const showBot = busy || summary || suggestions.length > 0 || hasExperts || timeline.length > 0 || chatAnswer;
   return (
     <>
       <div className="msg msg-user">
@@ -116,49 +141,22 @@ function TurnThread(props: PastTurn & {
           <div className="bubble bubble-bot">
             <TraceStream items={beforeNodes} />
             {chatAnswer && <p className="chat-answer">{chatAnswer}</p>}
-            <SubagentBoard agents={agents} logs={logs} trace={trace} />
+            {dispatchAt > 0 && <SubagentBoard agents={agents} logs={logs} trace={trace} kind="analysis" />}
+            <TraceStream items={midNodes} />
+            {strategyAt > 0 && <SubagentBoard agents={agents} logs={logs} trace={trace} kind="strategy" />}
             <TraceStream items={afterNodes} />
-            {conclusionsReady && (
-              <section className="block">
-                <h3>各专家诊断结论</h3>
-                <div className="expert-list">
-                  {expertAgents.map((a) => (
-                    <div key={a.skill_id} className="expert-card">
-                      <div className="expert-name">
-                        <span className="expert-badge">专家</span>
-                        {a.skill_name}
-                      </div>
-                      <Md className="expert-conclusion" text={fixTitle(a.conclusion)} />
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
-            {hasExperts && (consensus.length > 0 || divergences.length > 0) && (
-              <section className="block">
-                <h3>共识与分歧</h3>
-                {consensus.length > 0 && (
-                  <div className="consensus">
-                    <b>共识（多方法共同指向）：</b>
-                    <ul>{consensus.map((c, i) => (
-                      <li key={i}><Md text={c.point} /> <em>（{supportNames(c.support, agents)}）</em></li>
-                    ))}</ul>
-                  </div>
-                )}
-                {divergences.length > 0 && (
-                  <div className="divergence">
-                    <b>分歧（待复核，不强行调和）：</b>
-                    <ul>{divergences.map((d, i) => (
-                      <li key={i}><Md text={d.point} /> — {d.why}</li>
-                    ))}</ul>
-                  </div>
-                )}
-              </section>
-            )}
             {hasExperts && summary && (
               <section className="block summary-card">
                 <h3>汇总结论</h3>
                 <Md className="summary-text" text={fixTitle(summary)} />
+              </section>
+            )}
+            {conclusionsReady && (
+              <section className="block">
+                <h3>查看各专家的详细分析结论</h3>
+                <div className="expert-list">
+                  {folded.map((a) => <ExpertFold key={a.skill_id} agent={a} />)}
+                </div>
               </section>
             )}
           </div>
@@ -253,6 +251,7 @@ export default function App() {
         error: q.error,
         timeline: q.timeline,
         dispatchAt: q.dispatchAt,
+        strategyDispatchAt: q.strategyDispatchAt,
         agents: q.agents,
         logs: q.logs,
         trace: q.trace,
@@ -260,6 +259,7 @@ export default function App() {
         consensus: q.consensus,
         divergences: q.divergences,
         summary: q.summary,
+        suggestions: q.suggestions,
         tokens: q.tokens,
         ontologyEnabled: round.ontologyEnabled,
         statusOn: showLiveStatus ? ontologyOn : null,
@@ -314,7 +314,7 @@ export default function App() {
                 <p className={ontologyOn ? "ontology-banner on" : "ontology-banner off"}>{ontologyStatusText(ontologyOn)}</p>
                 <div className="examples">
                   <button onClick={() => setQuestion("2025年的销售额是多少？")}>2025年的销售额是多少？</button>
-                  <button onClick={() => setQuestion("2025年1季度和2季度的销售额是多少，变化的原因是什么？")}>2025年1季度和2季度的销售额是多少，变化的原因是什么？</button>
+                  <button onClick={() => setQuestion("2025年1季度和2季度的销售额是多少，变化的原因是什么？有什么策略？")}>2025年1季度和2季度的销售额是多少，变化的原因是什么？有什么策略？</button>
                 </div>
               </div>
             )}
@@ -325,9 +325,10 @@ export default function App() {
 
             {round && (
               <TurnThread question={round.q} error={q.error} busy={q.busy}
-                timeline={q.timeline} dispatchAt={q.dispatchAt} agents={q.agents}
+                timeline={q.timeline} dispatchAt={q.dispatchAt} strategyDispatchAt={q.strategyDispatchAt} agents={q.agents}
                 logs={q.logs} trace={q.trace} chatAnswer={q.chatAnswer}
                 consensus={q.consensus} divergences={q.divergences} summary={q.summary}
+                suggestions={q.suggestions}
                 tokens={(q.busy && !q.askCard && !q.askStatus) ? null : q.tokens}
                 ontologyEnabled={round.ontologyEnabled}
                 statusOn={showLiveStatus && !q.busy ? ontologyOn : null}

@@ -11,6 +11,13 @@ export interface AgentCard {
   prompt?: string;
   plan?: { n: number; action: string }[];
   planThought?: string;
+  expert_kind?: string;
+}
+
+export interface Suggestion {
+  expert?: string;
+  action?: string;
+  because?: string;
 }
 
 export interface StepLog {
@@ -55,13 +62,16 @@ export function useQa() {
   // 主对话时间线节点流 + 派工切分点（首个 agent_start 到达时的节点长度）
   const [timeline, setTimeline] = useState<TimelineNode[]>([]);
   const [dispatchAt, setDispatchAt] = useState(0);
+  const [strategyDispatchAt, setStrategyDispatchAt] = useState(0);
   const tlRef = useRef<TimelineNode[]>([]);
   const dispatchedRef = useRef(false);
+  const strategyAtRef = useRef(0);
   const [chatAnswer, setChatAnswer] = useState("");
   const [mainAnswer, setMainAnswer] = useState("");
   const [consensus, setConsensus] = useState<any[]>([]);
   const [divergences, setDivergences] = useState<any[]>([]);
   const [summary, setSummary] = useState("");
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [evidences, setEvidences] = useState<EvidenceView[]>([]);
   const [tokens, setTokens] = useState<any>(null);
   const [error, setError] = useState("");
@@ -95,9 +105,16 @@ export function useQa() {
           dispatchedRef.current = true;
           setDispatchAt(tlRef.current.length);
         }
+        if (ev.expert_kind === "strategy" && !strategyAtRef.current) {
+          strategyAtRef.current = tlRef.current.length;
+          setStrategyDispatchAt(tlRef.current.length);
+        }
         setAgents((a) => ({
           ...a,
-          [ev.skill_id]: { skill_id: ev.skill_id, skill_name: ev.skill_name, status: "waiting", step: 0 },
+          [ev.skill_id]: {
+            skill_id: ev.skill_id, skill_name: ev.skill_name, status: "waiting", step: 0,
+            expert_kind: ev.expert_kind,
+          },
         }));
         break;
       case "agent_progress":
@@ -187,6 +204,7 @@ export function useQa() {
             prompt: a[s.skill_id]?.prompt,
             plan: a[s.skill_id]?.plan,
             planThought: a[s.skill_id]?.planThought,
+            expert_kind: s.expert_kind || a[s.skill_id]?.expert_kind,
           },
         }));
         break;
@@ -208,6 +226,7 @@ export function useQa() {
       case "final":
         setSummary(ev.summary);
         setEvidences(ev.evidences || []);
+        setSuggestions(ev.suggestions || []);
         break;
       case "tokens":
         setTokens(ev.tokens);
@@ -250,15 +269,17 @@ export function useQa() {
   const askQuestion = useCallback(async (question: string, ontologyEnabled = true) => {
     setBusy(true);
     setError(""); setChatAnswer(""); setMainAnswer("");
-    setConsensus([]); setDivergences([]); setSummary(""); setEvidences([]);
+    setConsensus([]); setDivergences([]); setSummary(""); setSuggestions([]); setEvidences([]);
     setTokens(null); setAgents({}); setLogs({}); setIntent([]); setPlan(null);
     setAsk(null); setAskError(""); setAskStatus(""); setCreated(null);
     askRef.current = null;
     setTrace([]);
     tlRef.current = [];
     dispatchedRef.current = false;
+    strategyAtRef.current = 0;
     setTimeline([]);
     setDispatchAt(0);
+    setStrategyDispatchAt(0);
     try {
       let start;
       try {
@@ -336,8 +357,8 @@ export function useQa() {
 
   return {
     models, model, setModel, keyOk, busy, intent, plan, agents, logs, trace,
-    timeline, dispatchAt,
-    chatAnswer, mainAnswer, consensus, divergences, summary, evidences, tokens, error,
+    timeline, dispatchAt, strategyDispatchAt,
+    chatAnswer, mainAnswer, consensus, divergences, summary, suggestions, evidences, tokens, error,
     askCard: ask, askError, askStatus, created, skillView,
     loadModels, ask: askQuestion, reply, openSkill, closeSkill, reset,
   };

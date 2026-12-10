@@ -66,12 +66,20 @@ _REPORT = _fn(
     ["text"],
 )
 
-_LIST = _fn("list_skills", "列出分析专家。", {}, [])
+_LIST = _fn("list_skills", "列出分析专家。不含运营专家。", {}, [])
+
+_LIST_STRATEGY = _fn(
+    "list_strategy_skills",
+    "列出运营专家。只在本问分析专家已经返回，或已确认事实里已经有分析汇总时调用。不返回分析专家，也不返回融合专家。",
+    {},
+    [],
+)
 
 _DISPATCH = _fn(
     "dispatch",
-    "派专家解释原因。一轮最多 3 位。没有本会话融合专家时至少 2 位；选了融合专家时可以只派 1 位。"
-    "不要把融合专家和他的父专家或更上层专家派在同一轮。有 SQL 结果时必须先 report。",
+    "从刚列出的目录里派专家。分析目录一轮最多 3 位，没有本会话融合专家时至少 2 位；选了融合专家时可以只派 1 位。"
+    "不要把融合专家和他的父专家或更上层专家派在同一轮。"
+    "运营目录一轮 1 到 2 位，只能派运营专家。两种目录不能混在同一次调用里。有 SQL 结果时必须先 report。",
     {
         "skills": {"type": "array", "items": {"type": "string"}, "description": "skill_id 列表"},
         "goal": _str("全体专家共用的问题，只含用户点名的指标、时间和要解释的变化。不要写渠道、大区、门店、季节、类目、品牌等某一位专家的拆法。"),
@@ -81,9 +89,22 @@ _DISPATCH = _fn(
 
 _FINISH = _fn(
     "finish",
-    "结束这轮对话。summary 使用已经报告的数值或专家结论。",
+    "结束这轮对话。summary 是给用户看的汇总结论，用 Markdown 二级标题分成块：## 数据指标、## 分析共识与分歧、## 运营建议。没有的意图不要写对应标题。consensus、divergences 只记分析结论。suggestions 记录有依据的运营动作，没有运营专家时给空数组。",
     {
-        "summary": _str("整体结论"),
+        "summary": _str("汇总结论。用 Markdown 二级标题分段：## 数据指标、## 分析共识与分歧、## 运营建议。没有的意图不要写对应标题。不要贴专家原文，不要合成一整段。「## 分析共识与分歧」下只用两段：以「**共识**：」开头的一段，和以「**分歧**：」开头的一段。分歧要点名专家，写成某专家认为什么、而另一位专家认为什么。没有分歧时不要写第二段。不要用列表。"),
+        "suggestions": {
+            "type": "array",
+            "description": "运营建议。没有运营专家时给空数组。每条都要能指回上游数字或判断。",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "expert": _str("运营专家的 title"),
+                    "action": _str("一句可以执行的动作"),
+                    "because": _str("这句动作引用的上游数字或判断"),
+                },
+                "required": ["expert", "action", "because"],
+            },
+        },
         "consensus": {
             "type": "array",
             "description": "至少两个专家共同指向的判断",
@@ -114,7 +135,7 @@ _FINISH = _fn(
 
 def main_tools(ontology_enabled: bool) -> list[dict]:
     head = _KNOWLEDGE if ontology_enabled else []
-    return head + [_SCHEMA, _SQL, _REPORT, _LIST, _DISPATCH, _FINISH]
+    return head + [_SCHEMA, _SQL, _REPORT, _LIST, _LIST_STRATEGY, _DISPATCH, _FINISH]
 
 
 def worker_tools(ontology_enabled: bool) -> list[dict]:
@@ -169,7 +190,7 @@ def calls_to_pending(tool_calls: list[dict] | None) -> list[dict]:
             tool = {"tool": name}
         tool["tool"] = str(tool.get("tool") or name)
         tool["call_id"] = call_id
-        for key in ("skills", "consensus", "divergences"):
+        for key in ("skills", "consensus", "divergences", "suggestions"):
             value = tool.get(key)
             if isinstance(value, str) and value.strip()[:1] in "[{":
                 try:

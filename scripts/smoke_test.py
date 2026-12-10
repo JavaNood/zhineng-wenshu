@@ -88,6 +88,12 @@ def main():
     skills = skilllib.list_skills()
     print("[技能库]", [s["id"] for s in skills])
     assert len(skills) == 6
+    ops = skilllib.list_skills(kind="strategy")
+    assert {item["id"] for item in ops} == {
+        "store-ops", "channel-ops", "category-ops", "customer-ops", "promo-ops",
+    }
+    assert "store-ops" not in {item["id"] for item in skills}
+    assert title_problem("门店运营专家-小冉")
     names = {s["name"] for s in skills}
     assert "量价结构拆解专家-小王" in names
     assert "时序季节诊断专家-小黄" in names

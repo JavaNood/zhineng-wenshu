@@ -22,7 +22,7 @@ _PROPOSE = {
             "properties": {
                 "title": {
                     "type": "string",
-                    "description": "写成「职责专家-小某」，例如「量价与季节归因专家-小吴」。称呼是小加一个汉字，不要用小王、小黄、小李、小陈、小赵、小周。",
+                    "description": "写成「职责专家-小某」，例如「量价与季节归因专家-小吴」。称呼是小加一个汉字，不要用小王、小黄、小李、小陈、小赵、小周、小冉、小楷、小何、小冯、小邓。",
                 },
                 "description": {"type": "string", "description": "擅长什么、何时使用、何时不用"},
                 "trigger": {"type": "string"},
@@ -42,7 +42,7 @@ _PROPOSE = {
 _FUSE_SYS = """你负责把若干分析专家融成一位新的分析专家。
 调用 propose_skill 提交技能卡。不要把技能卡写在正文里。
 新专家是一位分析师的工作方法，不是一份必做报告目录。
-title 必须写成「职责专家-小某」，和现有专家一样带称呼。例如：量价与季节归因专家-小吴。称呼是「小」加一个汉字，放在连字符后面。不要用已经有的称呼：小王、小黄、小李、小陈、小赵、小周。description 用同一个标题开头，写擅长什么、何时使用、何时不用。
+title 必须写成「职责专家-小某」，和现有专家一样带称呼。例如：量价与季节归因专家-小吴。称呼是「小」加一个汉字，放在连字符后面。不要用已经有的称呼：小王、小黄、小李、小陈、小赵、小周、小冉、小楷、小何、小冯、小邓。description 用同一个标题开头，写擅长什么、何时使用、何时不用。
 instructions 只写取数方法，用 Markdown 编号，控制在 6 步以内：
 1. 先认指标。分析对象是问题点名的指标，父技能里的销售额只是例子。
 2. 计划只覆盖这道题。下面的下钻是可用方法，不是每次都要做完的清单。
@@ -55,7 +55,7 @@ validation 只写本题实际要核对的判断，不要把父技能的验收项
 父专家由系统写入，不要在参数里指定父专家。
 """
 
-_TAKEN_NAMES = ("小王", "小黄", "小李", "小陈", "小赵", "小周")
+_TAKEN_NAMES = ("小王", "小黄", "小李", "小陈", "小赵", "小周", "小冉", "小楷", "小何", "小冯", "小邓")
 _TITLE_NAME = re.compile(r"专家-(小.)$")
 
 
@@ -68,7 +68,7 @@ def title_problem(title: str) -> str:
             "称呼是小加一个汉字，放在连字符后面。"
         )
     if matched.group(1) in _TAKEN_NAMES:
-        return "这个称呼已经有专家在用。请换一个小字称呼，不要用小王、小黄、小李、小陈、小赵、小周。"
+        return "这个称呼已经有专家在用。请换一个小字称呼，不要用小王、小黄、小李、小陈、小赵、小周、小冉、小楷、小何、小冯、小邓。"
     return ""
 
 
@@ -76,6 +76,7 @@ def build_fuse_ask(session) -> dict | None:
     subs = [
         item for item in (session.sub_results or [])
         if item.get("skill_id") and item.get("skill_id") != "query"
+        and (item.get("expert_kind") or "analysis") == "analysis"
     ]
     if len(subs) < 2:
         return None

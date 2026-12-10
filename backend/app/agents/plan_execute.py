@@ -1,15 +1,143 @@
 """子 Agent：先计划，执行阶段用与主 Agent 相同的查数工具做 ReAct，并可修订未执行步骤。"""
 from __future__ import annotations
+import contextvars
 import re
 
 from .. import llm
-from ..config import MAX_STEPS, PLAN_SOFT, PLAN_STEPS, RESULT_ROWS, SQL_IDLE_NUDGE, SQL_IDLE_STOP
+from ..config import (
+    MAX_STEPS, PLAN_SOFT, PLAN_STEPS, RESULT_ROWS, SQL_IDLE_NUDGE, SQL_IDLE_STOP,
+    STRATEGY_MAX_STEPS, STRATEGY_PLAN_SOFT, STRATEGY_PLAN_STEPS,
+)
 from ..schemas import Evidence, SubResult
 from ..tools import sql_tool
 from ..tools.batch import classify, formula_of, label, plan_hit, run_readonly, schema_hit
 from ..tools.schemas import assistant_message, calls_to_pending, tool_message, worker_tools
-from .react_graph import worker_sys
 from .textutil import _extract_block, _extract_json, _rows_preview
+
+_bounds: contextvars.ContextVar[tuple[int, int, int]] = contextvars.ContextVar(
+    "plan_bounds", default=(PLAN_SOFT, PLAN_STEPS, MAX_STEPS),
+)
+_kind: contextvars.ContextVar[str] = contextvars.ContextVar("expert_kind", default="analysis")
+_upstream_ok: contextvars.ContextVar[bool] = contextvars.ContextVar("upstream_ok", default=False)
+
+
+def _soft() -> int:
+    return _bounds.get()[0]
+
+
+def _hard() -> int:
+    return _bounds.get()[1]
+
+
+def _limit() -> int:
+    return _bounds.get()[2]
+
+
+def _heading() -> str:
+    if _kind.get() == "strategy":
+        return "该专家的运营建议"
+    return "该专家的主要结论"
+
+
+def worker_sys(ontology_enabled: bool) -> str:
+    head = (
+        "你是一位被派遣的分析专家子 Agent，严格按给定 Skill 的操作指引取数分析。\n"
+        "分析目标是全体专家共用的问题，只说明指标、时间和要解释的变化，不是你的任务清单。计划只写你的技能方法里、并且这道题需要的取数。技能里没有的角度不要写进计划，也不要写进结论。\n"
+        "先制定计划，再在执行中调用工具、观察结果，并可以修订尚未执行的步骤。\n"
+        "用接口提供的函数调用工具，不要在正文里写工具名、参数或 JSON。\n"
+        "一次回复最多调用 4 个函数。超过 4 个时，多出来的这一轮不会执行，要在下一次回复里继续。\n"
+        "写 SQL、以及按结果修订计划，不要和给它们提供输入的工具放在同一次回复里。\n"
+        "修订计划时单独输出 ```plan，只写尚未执行的步骤。可以新增、改写或删除这些步骤，也可以写 {\"steps\":[]} 放弃剩余步骤。计划控制在 "
+        + str(PLAN_SOFT)
+        + " 步以内，最多 "
+        + str(PLAN_STEPS)
+        + " 步，已完成的步骤不要再写进去。超过 "
+        + str(PLAN_STEPS)
+        + " 步的整份计划不会收下。做完 "
+        + str(PLAN_SOFT)
+        + " 步就建议收拢；已经写在计划里的可以做完，也可以再追加，总数到 "
+        + str(PLAN_STEPS)
+        + " 步为止。第 "
+        + str(PLAN_STEPS)
+        + " 步完成后只写 ```conclusion，有结果支撑的判断写上，没有结果的点不写。当前计划的步骤都已有查询结果、总数还没到 "
+        + str(PLAN_STEPS)
+        + " 时，不要直接查询，先用 ```plan 追加步骤，下一回复再查。同一次回复里，查询不能多于还没执行的步骤。数已经够回答问题时，也可以不必做完每一步，直接写 ```conclusion。\n"
+        "计划步骤只写要查的数据，不要把 resolve_certified_metric、read_sql_plan、describe_schema、read_entity 写成步骤。这些工具不占用计划勾选。\n"
+        "计划只写这个问题要回答的取数。技能里的其余下钻不是必做清单，和本题无关的不要写进计划。指标用问题点名的那个，技能里的销售额、毛利额只是例子。\n"
+        "问题要求的数已经取到后就写 ```conclusion，不必做完技能里的每一条。先用数据给出支撑判断，末尾以「## 该专家的主要结论」作为小标题。结论写判断和依据。多项数字对照时，可以用 Markdown 表格，也可以写成句子，由你判断哪种更好读，不必每次都画表。不要写「分析已完成」「没有剩余步骤」这类执行状态。\n"
+        "未成功执行过任何 SQL 之前，禁止输出 ```conclusion。不要调用 list_skills、dispatch、report、finish。\n"
+    )
+    if ontology_enabled:
+        body = (
+            "本体访问开启。可以调用 read_entity、read_value_domain、read_relations、read_policies、"
+            "read_logical_dataset、resolve_certified_metric、read_sql_plan、describe_schema、run_sql。\n"
+            "口径和关联以工具返回为准。写 SQL 之前，更早的回复里必须已经成功调用 resolve_certified_metric 和 read_sql_plan。\n"
+            "这两次成功之后就够了。后面的计划步骤直接 run_sql，不要为每一步重新读本体。修订计划不能代替取数。\n"
+        )
+    else:
+        body = (
+            "本体访问已关闭。不能调用实体、值域、关系、策略、逻辑数据集、认证指标和 SQL 规划。\n"
+            "没有本体和认证指标，先调用 describe_schema 看物理表结构，再写 SQL。describe_schema 成功一次即可，后面的计划步骤直接 run_sql。修订计划不能代替取数。\n"
+        )
+    return head + body
+
+
+WORKER_SYS = worker_sys(True)
+
+
+def strategy_sys(ontology_enabled: bool) -> str:
+    head = (
+        "你是一位被派遣的运营专家子 Agent。你的任务是把已经完成的分析转成可以执行的动作，不是重新诊断。\n"
+        "先制定计划，再在执行中调用工具、观察结果。计划只核实写建议还缺的一个切分。\n"
+        "上游材料里已经有的总量不要再聚合。没有上游数字或本波查询支撑的动作不写。\n"
+        "不写广告投放、库存补货、人员编制，也不要写你这个技能范围之外的手段。\n"
+        "用接口提供的函数调用工具，不要在正文里写工具名、参数或 JSON。\n"
+        "一次回复最多调用 4 个函数。超过 4 个时，多出来的这一轮不会执行，要在下一次回复里继续。\n"
+        "写 SQL、以及按结果修订计划，不要和给它们提供输入的工具放在同一次回复里。\n"
+        "修订计划时单独输出 ```plan，只写尚未执行的步骤。计划控制在 "
+        + str(STRATEGY_PLAN_SOFT)
+        + " 步以内，最多 "
+        + str(STRATEGY_PLAN_STEPS)
+        + " 步。超过 "
+        + str(STRATEGY_PLAN_STEPS)
+        + " 步的整份计划不会收下。回复上限 "
+        + str(STRATEGY_MAX_STEPS)
+        + " 次。数已经够写建议时直接写 ```conclusion，末尾用「## 该专家的运营建议」。\n"
+        "计划步骤只写要核实的那个切分，不要把 resolve_certified_metric、read_sql_plan、describe_schema、read_entity 写成步骤。\n"
+        "不要调用 list_skills、dispatch、report、finish。\n"
+    )
+    if ontology_enabled:
+        body = (
+            "本体访问开启。可以调用 read_entity、read_value_domain、read_relations、read_policies、"
+            "read_logical_dataset、resolve_certified_metric、read_sql_plan、describe_schema、run_sql。\n"
+            "只有还缺一个切分时才查数。写 SQL 之前，更早的回复里必须已经成功调用 resolve_certified_metric 和 read_sql_plan。\n"
+            "这两次成功之后就够了。后面直接 run_sql，不要为每一步重新读本体。\n"
+        )
+    else:
+        body = (
+            "本体访问已关闭。不能调用实体、值域、关系、策略、逻辑数据集、认证指标和 SQL 规划。\n"
+            "只有还缺一个切分时才查数。先调用 describe_schema 看物理表结构，再写 SQL。describe_schema 成功一次即可。\n"
+        )
+    return head + body
+
+
+_STRATEGY_SCOPE = (
+    "你拿到的是已经完成的分析，不是一道重新诊断的题。"
+    "计划只核实写建议还缺的一个切分。上游材料里已经有的总量不要再聚合。"
+    "技能里没有的角度不要写进计划，也不要写进建议。"
+)
+
+_STRATEGY_PLAN_ASK = (
+    "先制定计划，不要写 SQL，不要调用工具，不要写结论。\n"
+    "只输出：\n"
+    "```plan\n"
+    '{"steps":[{"n":1,"action":"一句完整中文，写清要核实的那一个切分"}]}\n'
+    "```\n"
+    f"计划控制在 {STRATEGY_PLAN_SOFT} 步以内，最多 {STRATEGY_PLAN_STEPS} 步。"
+    "超过这个上限的整份计划不会收下。已知总量不要再聚合。"
+    "上游材料已经够写建议时，计划可以只有一步，下一步直接写 ```conclusion。"
+    "结论末尾用「## 该专家的运营建议」。没有上游数字或查询支撑的动作不写。"
+)
 
 
 _PLAN_ASK = """先制定计划，不要写 SQL，不要调用工具，不要写结论。
@@ -64,27 +192,37 @@ def _join_actions(steps: list[dict]) -> str:
     return "；".join(s["action"] for s in steps) or "（没有未执行步骤）"
 
 
-_SOFT = (
-    f"已完成 {PLAN_SOFT} 步计划。建议收拢结论。"
-    f"已经写在计划里的步骤可以做完，还可以追加步骤，总数最多 {PLAN_STEPS} 步。"
-    "数已经够回答时直接写 ```conclusion。"
-    "先写支撑判断，末尾用「## 该专家的主要结论」给出判断。"
-)
-_EXTEND = (
-    "当前计划中的取数都已完成。请根据这些真实结果写 ```conclusion。"
-    "先写支撑判断，末尾用「## 该专家的主要结论」给出判断。"
-    f"只有还缺一块数据时，才另起一轮用 ```plan 追加步骤，总数最多 {PLAN_STEPS} 步。"
-)
-_LOCK = (
-    f"计划已到 {PLAN_STEPS} 步上限。请基于当前查询结果写 ```conclusion。"
-    "有结果支撑的判断写上，没有结果的点不写。不再接受新的计划和查询。"
-    "先写支撑判断，末尾用「## 该专家的主要结论」给出判断。"
-    "不要写查询，也不要写「分析已完成」这类执行状态。"
-)
-_OVERFLOW = (
-    "未执行：当前没有未执行的计划步骤。请直接写 ```conclusion。"
-    f"只有还缺数据时，才另起一轮用 ```plan 追加步骤，总数最多 {PLAN_STEPS} 步。"
-)
+def _soft_note() -> str:
+    return (
+        f"已完成 {_soft()} 步计划。建议收拢结论。"
+        f"已经写在计划里的步骤可以做完，还可以追加步骤，总数最多 {_hard()} 步。"
+        "数已经够回答时直接写 ```conclusion。"
+        f"先写支撑判断，末尾用「## {_heading()}」给出判断。"
+    )
+
+
+def _extend_note() -> str:
+    return (
+        "当前计划中的取数都已完成。请根据这些真实结果写 ```conclusion。"
+        f"先写支撑判断，末尾用「## {_heading()}」给出判断。"
+        f"只有还缺一块数据时，才另起一轮用 ```plan 追加步骤，总数最多 {_hard()} 步。"
+    )
+
+
+def _lock_note() -> str:
+    return (
+        f"计划已到 {_hard()} 步上限。请基于当前查询结果写 ```conclusion。"
+        "有结果支撑的判断写上，没有结果的点不写。不再接受新的计划和查询。"
+        f"先写支撑判断，末尾用「## {_heading()}」给出判断。"
+        "不要写查询，也不要写「分析已完成」这类执行状态。"
+    )
+
+
+def _overflow_note() -> str:
+    return (
+        "未执行：当前没有未执行的计划步骤。请直接写 ```conclusion。"
+        f"只有还缺数据时，才另起一轮用 ```plan 追加步骤，总数最多 {_hard()} 步。"
+    )
 _TOOLISH = re.compile(r"DSML|invoke\s+name\s*=", re.I)
 
 
@@ -113,35 +251,35 @@ def _take_conclusion(content: str, allow_prose: bool) -> str:
 
 
 def _ready_conclusion(content: str, evidences: list, plan: list, index: int) -> str:
-    if not evidences:
+    if not evidences and not _upstream_ok.get():
         return ""
-    plan_done = bool(plan) and (index >= len(plan) or index >= PLAN_STEPS)
-    return _take_conclusion(content, plan_done)
+    plan_done = bool(plan) and (index >= len(plan) or index >= _hard())
+    return _take_conclusion(content, plan_done or bool(_upstream_ok.get()))
 
 
 def _tail_done_note(index: int) -> str:
-    if index >= PLAN_STEPS:
-        return _LOCK
-    if index >= PLAN_SOFT:
-        return _SOFT + "\n" + _EXTEND
-    return _EXTEND
+    if index >= _hard():
+        return _lock_note()
+    if index >= _soft():
+        return _soft_note() + "\n" + _extend_note()
+    return _extend_note()
 
 
 def _batch_note(plan: list[dict], index: int, before: int, evidences: list, follow: str) -> str:
     parts = [follow] if follow else []
-    if evidences and index >= PLAN_STEPS:
-        parts.append(_LOCK)
+    if evidences and index >= _hard():
+        parts.append(_lock_note())
     else:
-        if before < PLAN_SOFT <= index:
-            parts.append(_SOFT)
+        if before < _soft() <= index:
+            parts.append(_soft_note())
         if evidences and plan and index >= len(plan):
-            parts.append(_EXTEND)
+            parts.append(_extend_note())
     return "\n".join(parts)
 
 
 def _exec_note(plan, index, before, ontology_enabled, metric_ready, plan_ready, schema_ready, evidences) -> str:
     """口径已经齐、这一轮又没有新 SQL 时，告诉模型下一回复直接查当前步骤。"""
-    if evidences and (index >= len(plan) or index >= PLAN_STEPS):
+    if evidences and (index >= len(plan) or index >= _hard()):
         return ""
     ready = (metric_ready and plan_ready) if ontology_enabled else schema_ready
     if ready and index == before and index < len(plan):
@@ -153,7 +291,7 @@ def _hold_queries(plan: list[dict], index: int, evidences: list) -> bool:
     """没有未执行步骤，或已经做满 10 步。这一回复不提供查询。"""
     if not plan or not evidences:
         return False
-    return index >= PLAN_STEPS or index >= len(plan)
+    return index >= _hard() or index >= len(plan)
 
 
 def _stop_if_idle(stall, index, messages, plan_changed: bool = False) -> bool:
@@ -215,6 +353,53 @@ async def run_plan_execute(
     known_facts: str,
     card: dict,
     ontology_enabled: bool = True,
+    expert_kind: str = "analysis",
+    upstream: str = "",
+) -> tuple[SubResult, dict]:
+    kind = "strategy" if expert_kind == "strategy" else "analysis"
+    bounds = (
+        (STRATEGY_PLAN_SOFT, STRATEGY_PLAN_STEPS, STRATEGY_MAX_STEPS)
+        if kind == "strategy"
+        else (PLAN_SOFT, PLAN_STEPS, MAX_STEPS)
+    )
+    token_b = _bounds.set(bounds)
+    token_k = _kind.set(kind)
+    token_u = _upstream_ok.set(kind == "strategy" and bool((upstream or "").strip()))
+    try:
+        return await _run_plan_execute_inner(
+            skill_id=skill_id,
+            skill_name=skill_name,
+            goal=goal,
+            question=question,
+            model=model,
+            emit=emit,
+            cursor=cursor,
+            known_facts=known_facts,
+            card=card,
+            ontology_enabled=ontology_enabled,
+            expert_kind=kind,
+            upstream=upstream,
+        )
+    finally:
+        _bounds.reset(token_b)
+        _kind.reset(token_k)
+        _upstream_ok.reset(token_u)
+
+
+async def _run_plan_execute_inner(
+    *,
+    skill_id: str,
+    skill_name: str,
+    goal: str,
+    question: str,
+    model: str,
+    emit,
+    cursor,
+    known_facts: str,
+    card: dict,
+    ontology_enabled: bool = True,
+    expert_kind: str = "analysis",
+    upstream: str = "",
 ) -> tuple[SubResult, dict]:
     from ..tools import skill_tools
     skill_card = skill_tools.render_skill_card(card)
@@ -222,23 +407,35 @@ async def run_plan_execute(
         f"【主 Agent 已查明的总量事实，可直接引用，禁止重复聚合同一总量】\n{known_facts}\n"
         if known_facts else ""
     )
+    strategy = expert_kind == "strategy"
+    scope = _STRATEGY_SCOPE if strategy else _GOAL_SCOPE
+    plan_ask = _STRATEGY_PLAN_ASK if strategy else _PLAN_ASK
+    system = strategy_sys(ontology_enabled) if strategy else worker_sys(ontology_enabled)
+    task = (
+        "【任务要求】先给出要核实的计划。上游已经够写建议时，下一步用 ```conclusion 写出运营建议；只在还缺一个切分时查数。"
+        if strategy else
+        "【任务要求】先给出本视角的取数计划，再按计划调用工具并执行；只基于真实 SQL 结果下结论。"
+    )
+    upstream_block = (upstream or "").strip()
     prompt_text = (
-        f"【原始问题】{question}\n【分析目标】{goal}\n{_GOAL_SCOPE}\n"
+        f"【原始问题】{question}\n【分析目标】{goal}\n{scope}\n"
         f"【你的专家方法（Skill）】\n{skill_card}\n"
         + (f"\n{known_block}" if known_block else "")
-        + "【任务要求】先给出本视角的取数计划，再按计划调用工具并执行；只基于真实 SQL 结果下结论。"
+        + (f"\n{upstream_block}\n" if upstream_block else "")
+        + task
     )
     await emit({"type": "agent_prompt", "skill_id": skill_id, "prompt": prompt_text})
     opening = "\n".join([
         f"原始问题：{question}",
         f"分析目标：{goal}",
-        _GOAL_SCOPE,
+        scope,
         skill_card,
         known_block.strip(),
-        _PLAN_ASK,
+        upstream_block,
+        plan_ask,
     ]).strip()
     messages = [
-        {"role": "system", "content": worker_sys(ontology_enabled)},
+        {"role": "system", "content": system},
         {"role": "user", "content": opening},
     ]
     usage = {"prompt": 0, "completion": 0, "total": 0}
@@ -269,7 +466,7 @@ async def run_plan_execute(
         idle += 1
         if idle >= SQL_IDLE_STOP:
             return "stop"
-        if idle != SQL_IDLE_NUDGE or at >= len(plan) or at >= PLAN_STEPS:
+        if idle != SQL_IDLE_NUDGE or at >= len(plan) or at >= _hard():
             return None
         action = plan[at]["action"]
         ready = (metric_ready and plan_ready) if ontology_enabled else schema_ready
@@ -280,10 +477,10 @@ async def run_plan_execute(
     def stalled():
         return SubResult(
             skill_id=skill_id, skill_name=skill_name, conclusion=_STALLED,
-            evidences=evidences, status="truncated",
+            evidences=evidences, status="truncated", expert_kind=expert_kind,
         ), usage
 
-    for step in range(1, MAX_STEPS + 1):
+    for step in range(1, _limit() + 1):
         await emit({
             "type": "agent_progress", "skill_id": skill_id,
             "skill_name": skill_name, "step": step,
@@ -301,12 +498,12 @@ async def run_plan_execute(
             if not parsed:
                 messages.append({"role": "user", "content": "没有解析到 ```plan JSON。请只输出计划，不要写 SQL，不要调用工具。"})
                 continue
-            if len(parsed) > PLAN_STEPS:
+            if len(parsed) > _hard():
                 messages.append({
                     "role": "user",
                     "content": (
-                        f"计划最多 {PLAN_STEPS} 步，这一份有 {len(parsed)} 步，整份不收下。"
-                        f"请收成这道题真正要回答的取数，控制在 {PLAN_SOFT} 步以内，再提交一次 ```plan。"
+                        f"计划最多 {_hard()} 步，这一份有 {len(parsed)} 步，整份不收下。"
+                        f"请收成这道题真正要回答的取数，控制在 {_soft()} 步以内，再提交一次 ```plan。"
                     ),
                 })
                 continue
@@ -326,17 +523,17 @@ async def run_plan_execute(
         if taken:
             conclusion = taken
             break
-        locked = bool(evidences) and index >= PLAN_STEPS
+        locked = bool(evidences) and index >= _hard()
         held = _hold_queries(plan, index, evidences)
         if locked:
             if tools:
                 _append_tool_results(messages, [
-                    (str(tool.get("call_id") or ""), "未执行：" + _LOCK) for tool in tools
+                    (str(tool.get("call_id") or ""), "未执行：" + _lock_note()) for tool in tools
                 ], "")
             elif has_plan:
-                messages.append({"role": "user", "content": _LOCK})
+                messages.append({"role": "user", "content": _lock_note()})
             else:
-                messages.append({"role": "user", "content": _LOCK + "正文里的查询或工具调用不是结论。"})
+                messages.append({"role": "user", "content": _lock_note() + "正文里的查询或工具调用不是结论。"})
             if _stop_if_idle(stall, index, messages):
                 return stalled()
             continue
@@ -344,7 +541,7 @@ async def run_plan_execute(
             tools = []
         elif held and tools:
             _append_tool_results(messages, [
-                (str(tool.get("call_id") or ""), _OVERFLOW) for tool in tools
+                (str(tool.get("call_id") or ""), _overflow_note()) for tool in tools
             ], "")
             if _stop_if_idle(stall, index, messages):
                 return stalled()
@@ -383,7 +580,7 @@ async def run_plan_execute(
                 messages.append({"role": "user", "content": "没有解析到新的 ```plan。未执行步骤保持不变。"})
                 extended = False
             else:
-                plan, note = _revise_plan(plan, index, fresh, PLAN_STEPS)
+                plan, note = _revise_plan(plan, index, fresh, _hard())
                 await emit({"type": "worker_plan", "skill_id": skill_id, "thought": "", "steps": plan})
                 messages.append({"role": "user", "content": note})
                 extended = index >= len(previous) and index < len(plan)
@@ -399,7 +596,7 @@ async def run_plan_execute(
         else:
             nudge = (
                 "这一步需要调用函数，或在看见结果后单独用 ```plan 新增、改写或删除未执行步骤，或在已有 SQL 结果后输出 ```conclusion。"
-                f"一次最多 4 个函数。计划控制在 {PLAN_SOFT} 步以内，最多 {PLAN_STEPS} 步。一次查询对应一步计划。不要在正文里写工具参数。"
+                f"一次最多 4 个函数。计划控制在 {_soft()} 步以内，最多 {_hard()} 步。一次查询对应一步计划。不要在正文里写工具参数。"
             )
         messages.append({"role": "user", "content": nudge})
         if _stop_if_idle(stall, index, messages):
@@ -409,12 +606,12 @@ async def run_plan_execute(
         conclusion = conclusion or _TRUNCATED
         return SubResult(
             skill_id=skill_id, skill_name=skill_name, conclusion=conclusion,
-            evidences=evidences, status="truncated",
+            evidences=evidences, status="truncated", expert_kind=expert_kind,
         ), usage
 
     return SubResult(
         skill_id=skill_id, skill_name=skill_name, conclusion=conclusion,
-        evidences=evidences, status="done",
+        evidences=evidences, status="done", expert_kind=expert_kind,
     ), usage
 
 
@@ -452,8 +649,8 @@ async def _run_tools(tools, skill_id, emit, cursor, goal, plan, index, evidences
             })
             continue
         if name == "run_sql":
-            if index >= len(plan) or index >= PLAN_STEPS:
-                body = "未执行：" + _LOCK if index >= PLAN_STEPS else _OVERFLOW
+            if index >= len(plan) or index >= _hard():
+                body = "未执行：" + _lock_note() if index >= _hard() else _overflow_note()
                 pieces.append((call_id, body))
                 await emit({
                     "type": "tool_call", "skill_id": skill_id, "tool": "run_sql",

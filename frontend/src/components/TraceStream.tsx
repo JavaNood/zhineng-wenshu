@@ -11,8 +11,8 @@ const TOOL_ICON: Record<string, string> = {
   resolve_certified_metric: "📚",
   read_sql_plan: "📚",
   describe_schema: "📚",
-  list_skills: "🧭",
-  list_strategy_skills: "🧭",
+  list_analyze_subagent: "🧭",
+  list_strategy_subagent: "🧭",
   run_sql: "⚙️",
   dispatch: "👥",
 };

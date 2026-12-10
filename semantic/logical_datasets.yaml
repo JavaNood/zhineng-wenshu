@@ -1,105 +1,76 @@
-# 业务语义层：逻辑数据集。列名与类型来自现有表头。
+# 业务语义层：逻辑数据集。列名与类型与视图一致。
 logical_datasets:
-  - id: orders
-    entity: 订单
-    file: fact_订单.csv
-    grain: 一行一个订单
+  - id: enterprise_day
+    entity: 企业
+    file: fact_企业日.csv
+    grain: 一行一个企业的一天
     fields:
-      - {name: 订单ID, type: varchar}
-      - {name: 订单日期, type: date}
-      - {name: 订单时间, type: varchar}
-      - {name: 客户ID, type: varchar}
-      - {name: 门店ID, type: varchar}
-      - {name: 销售渠道, type: varchar}
-      - {name: 支付方式, type: varchar}
-      - {name: 订单状态, type: varchar}
-      - {name: 商品金额, type: double}
-      - {name: 折扣金额, type: double}
-      - {name: 运费, type: double}
-      - {name: 实付金额, type: double}
-      - {name: 退款金额, type: double}
-      - {name: 成本金额, type: double}
-      - {name: 毛利额, type: double}
-      - {name: 是否新客首单, type: varchar}
+      - {name: dt, type: varchar}
+      - {name: enterprise_id, type: varchar}
+      - {name: enterprise_name, type: varchar}
+      - {name: enterprise_status, type: varchar}
+      - {name: enterprise_province, type: varchar}
+      - {name: enterprise_city, type: varchar}
+      - {name: primary_industry, type: varchar}
+      - {name: secondary_industry, type: varchar}
+      - {name: enterprise_name_category, type: varchar}
+      - {name: is_certified_enterprise, type: varchar}
+      - {name: create_time, type: varchar}
+      - {name: enterprise_user_count, type: integer}
+      - {name: enterprise_active_group, type: varchar}
+      - {name: enterprise_channel_id, type: varchar}
+      - {name: daily_login_user_count, type: integer}
+      - {name: daily_login_cnt, type: integer}
+      - {name: c2c_msg_cnt, type: integer}
+      - {name: group_msg_cnt, type: integer}
+      - {name: ai_official_comm_user_cnt, type: integer}
+      - {name: ai_official_call_cnt, type: integer}
+      - {name: contact_chg_cnt, type: integer}
+      - {name: purchase_dtl, type: varchar}
+      - {name: hist_purchase_dtl, type: varchar}
+      - {name: quick_notice_msg_cnt, type: integer}
+      - {name: ct_total_reach_cnt, type: integer}
+      - {name: group_invt_cnt, type: integer}
+      - {name: friend_req_cnt, type: integer}
+      - {name: login_dev_cnt, type: integer}
+      - {name: is_blacklist, type: varchar}
 
-  - id: items
-    entity: 订单明细
-    file: fact_订单明细.csv
-    grain: 一行一个订单商品行
+  - id: user_day
+    entity: 用户
+    file: fact_用户日.csv
+    grain: 一行一个用户的一天
     fields:
-      - {name: 订单明细ID, type: varchar}
-      - {name: 订单ID, type: varchar}
-      - {name: 商品ID, type: varchar}
-      - {name: 数量, type: int}
-      - {name: 成交单价, type: double}
-      - {name: 成交金额, type: double}
-      - {name: 折扣金额, type: double}
-      - {name: 成本金额, type: double}
-      - {name: 毛利额, type: double}
-
-  - id: target
-    entity: 月度目标
-    file: fact_月度目标.csv
-    grain: 一行一个门店一个月的目标
-    fields:
-      - {name: 年月, type: varchar}
-      - {name: 门店ID, type: varchar}
-      - {name: 销售目标, type: double}
-      - {name: 毛利目标, type: double}
-      - {name: 订单量目标, type: double}
-
-  - id: d_date
-    entity: 日期
-    file: dim_日期.csv
-    grain: 一行一天
-    fields:
-      - {name: 日期, type: date}
-      - {name: 年, type: int}
-      - {name: 季度, type: varchar}
-      - {name: 月, type: int}
-      - {name: 年月, type: varchar}
-      - {name: 周, type: int}
-      - {name: 星期, type: varchar}
-      - {name: 是否周末, type: varchar}
-      - {name: 是否月初, type: varchar}
-      - {name: 促销标记, type: varchar}
-
-  - id: d_cust
-    entity: 客户
-    file: dim_客户.csv
-    grain: 一行一个客户
-    fields:
-      - {name: 客户ID, type: varchar}
-      - {name: 客户等级, type: varchar}
-      - {name: 性别, type: varchar}
-      - {name: 注册省份, type: varchar}
-      - {name: 注册城市, type: varchar}
-      - {name: 注册日期, type: date}
-      - {name: 是否企业客户, type: varchar}
-
-  - id: d_store
-    entity: 门店
-    file: dim_门店.csv
-    grain: 一行一个门店
-    fields:
-      - {name: 门店ID, type: varchar}
-      - {name: 门店名称, type: varchar}
-      - {name: 大区, type: varchar}
-      - {name: 省份, type: varchar}
-      - {name: 城市, type: varchar}
-      - {name: 渠道类型, type: varchar}
-      - {name: 开业日期, type: date}
-
-  - id: d_prod
-    entity: 商品
-    file: dim_商品.csv
-    grain: 一行一个商品
-    fields:
-      - {name: 商品ID, type: varchar}
-      - {name: 商品名称, type: varchar}
-      - {name: 一级类目, type: varchar}
-      - {name: 二级类目, type: varchar}
-      - {name: 三级类目, type: varchar}
-      - {name: 品牌, type: varchar}
-      - {name: 标价, type: double}
-      - {name: 成本价, type: double}
+      - {name: dt, type: varchar}
+      - {name: user_id, type: varchar}
+      - {name: operator, type: varchar}
+      - {name: user_enterprise_attribute, type: varchar}
+      - {name: is_user_real_name_authenticated, type: varchar}
+      - {name: is_v_network_user, type: varchar}
+      - {name: app_identifier_used, type: varchar}
+      - {name: terminal_version, type: varchar}
+      - {name: hardware_device_model, type: varchar}
+      - {name: enterprise_id, type: varchar}
+      - {name: province, type: varchar}
+      - {name: city, type: varchar}
+      - {name: daily_successful_login_count_any_client, type: varchar}
+      - {name: user_active_group, type: varchar}
+      - {name: msg_send_cnt, type: varchar}
+      - {name: msg_single_send_cnt, type: varchar}
+      - {name: call_total_cnt, type: varchar}
+      - {name: contact_func_total_use_cnt, type: varchar}
+      - {name: contact_func_search_cnt, type: varchar}
+      - {name: contact_func_add_emp_cnt, type: varchar}
+      - {name: contact_func_del_emp_cnt, type: varchar}
+      - {name: workbench_app_click_cnt, type: varchar}
+      - {name: workbench_click_details, type: varchar}
+      - {name: search_func_use_cnt, type: varchar}
+      - {name: quick_notify_send_total_cnt, type: varchar}
+      - {name: up_req_to_robot_cnt, type: varchar}
+      - {name: sku_buy_cnt, type: varchar}
+      - {name: sku_buy_detail, type: varchar}
+      - {name: daily_unique_login_devices, type: varchar}
+      - {name: is_overseas_ip_included_in_login, type: varchar}
+      - {name: is_new_device_used_in_login_within_half_year, type: varchar}
+      - {name: is_abnormal_login_time_behavior_present, type: varchar}
+      - {name: frd_add_req_cnt, type: varchar}
+      - {name: grp_new_cnt, type: varchar}

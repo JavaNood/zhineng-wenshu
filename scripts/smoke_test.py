@@ -23,13 +23,13 @@ def _session_skill_roundtrip() -> None:
             session_id, "fuse-1",
             title="量价与季节融合专家-小周",
             description="把量价和季节放在一条步骤里。",
-            trigger="销售额变化需要同时看结构和季节",
+            trigger="活跃变化需要同时看分组和行业",
             expert_role="融合分析",
             instructions="1. 先看季节。\n2. 再做量价闭合。",
             output_schema="季节判断；量价分解",
             validation="先季节后量价",
-            parents=["value-price-breakdown", "seasonality-diagnosis"],
-            ancestors=["value-price-breakdown", "seasonality-diagnosis"],
+            parents=["active-status", "industry-region"],
+            ancestors=["active-status", "industry-region"],
         )
         base_ids = {item["id"] for item in skilllib.list_skills()}
         assert "fuse-1" not in base_ids
@@ -39,24 +39,24 @@ def _session_skill_roundtrip() -> None:
         assert skilllib.load_skills().get("fuse-1") is None
         card = skilllib.get_skill("fuse-1", session_id)
         assert card and card["scope"] == "session"
-        assert card["ancestors"] == ["value-price-breakdown", "seasonality-diagnosis"]
+        assert card["ancestors"] == ["active-status", "industry-region"]
         skillfiles.set_title(session_id, "fuse-1", "自定义名字")
         assert skilllib.get_skill("fuse-1", session_id)["title"] == "自定义名字"
         assert reject_dispatch(["fuse-1"], session_id) is None
-        assert reject_dispatch(["fuse-1", "value-price-breakdown"], session_id)
-        assert reject_dispatch(["value-price-breakdown"], session_id)
+        assert reject_dispatch(["fuse-1", "active-status"], session_id)
+        assert reject_dispatch(["active-status"], session_id)
         assert reject_dispatch(
-            ["value-price-breakdown", "customer-refund"], session_id) is None
+            ["active-status", "channel-source"], session_id) is None
         options = [
-            {"kind": "expert", "skill_id": "value-price-breakdown"},
-            {"kind": "expert", "skill_id": "seasonality-diagnosis"},
+            {"kind": "expert", "skill_id": "active-status"},
+            {"kind": "expert", "skill_id": "industry-region"},
             {"kind": "text"},
         ]
-        assert validate_fuse(["value-price-breakdown"], "", options)
+        assert validate_fuse(["active-status"], "", options)
         assert validate_fuse(
-            ["value-price-breakdown", "seasonality-diagnosis"], "只要季节", options)
+            ["active-status", "industry-region"], "只要行业", options)
         assert validate_fuse(
-            ["value-price-breakdown", "seasonality-diagnosis"], "", options) is None
+            ["active-status", "industry-region"], "", options) is None
         assert validate_fuse([], "只保留季节对照", options) is None
         rename_options = [
             {"key": "A", "kind": "choice"},
@@ -78,11 +78,10 @@ def main():
     assert not problems, problems
 
     # 2) 指标对齐
-    m = sem.resolve_certified_metric("销售额")
-    print("[指标对齐 销售额]", m["name"], "=", m["expression"])
-    assert m and m["code"] == "sales_amount"
-    m2 = sem.resolve_certified_metric("客单价")
-    print("[指标对齐 客单价]", m2["name"], "=", m2.get("formula") or m2.get("expression"))
+    m = sem.resolve_certified_metric("注册企业数")
+    assert m and m["code"] == "registered_enterprise_count" and m.get("expression")
+    m2 = sem.resolve_certified_metric("日活")
+    assert m2 and m2["code"] == "dau" and m2.get("expression")
 
     # 3) 技能库加载：基础专家不包含会话目录
     skills = skilllib.list_skills()
@@ -90,41 +89,38 @@ def main():
     assert len(skills) == 6
     ops = skilllib.list_skills(kind="strategy")
     assert {item["id"] for item in ops} == {
-        "store-ops", "channel-ops", "category-ops", "customer-ops", "promo-ops",
+        "acquire-ops", "activate-ops", "retain-ops", "revenue-ops", "refer-ops",
     }
-    assert "store-ops" not in {item["id"] for item in skills}
-    assert title_problem("门店运营专家-小冉")
+    assert "acquire-ops" not in {item["id"] for item in skills}
+    assert title_problem("获客运营专家-小冉")
     names = {s["name"] for s in skills}
-    assert "量价结构拆解专家-小王" in names
-    assert "时序季节诊断专家-小黄" in names
-    assert "目标与门店对标专家-小李" in names
-    assert "客群与退款诊断专家-小陈" in names
-    assert "毛利成本结构专家-小周" in names
-    assert "商品与品牌结构专家-小赵" in names
+    assert "活跃状态诊断专家-小王" in names
+    assert "行业地域诊断专家-小黄" in names
+    assert "功能采用诊断专家-小李" in names
+    assert "获客渠道诊断专家-小张" in names
+    assert "客户端与实名诊断专家-小赵" in names
+    assert "账号安全诊断专家-小韩" in names
     _session_skill_roundtrip()
 
     # 4) DuckDB 真实取数（只读）
     init_db()
     cur = new_cursor()
     r = sql_tool.run_sql(
-        "SELECT SUM(实付金额)-SUM(退款金额) AS sales, COUNT(DISTINCT 订单ID) AS orders FROM orders",
+        "SELECT COUNT(DISTINCT enterprise_id) AS registered_enterprises FROM enterprise_day WHERE dt = '20260630'",
         cursor=cur)
-    print("[销售额总量]", r["rows"], "rows=", r["row_count"], "err=", r["error"])
-    assert not r["error"] and r["row_count"] == 1
+    assert not r["error"] and r["row_count"] == 1 and r["rows"][0]["registered_enterprises"] > 0
 
-    # 5) 维度 join：渠道环比（2025Q4 vs Q3 示意）
     r2 = sql_tool.run_sql(
-        """SELECT o.销售渠道,
-           SUM(CASE WHEN d.年月 BETWEEN '2025-10' AND '2025-12' THEN o.实付金额-o.退款金额 ELSE 0 END) AS q4,
-           SUM(CASE WHEN d.年月 BETWEEN '2025-07' AND '2025-09' THEN o.实付金额-o.退款金额 ELSE 0 END) AS q3
-           FROM orders o JOIN d_date d ON o.订单日期=d.日期
-           GROUP BY 1 ORDER BY q4 DESC""",
+        """SELECT enterprise_province,
+           COUNT(DISTINCT CASE WHEN dt = '20260630' THEN enterprise_id END) AS june,
+           COUNT(DISTINCT CASE WHEN dt = '20260331' THEN enterprise_id END) AS march
+           FROM enterprise_day
+           GROUP BY 1 ORDER BY june DESC""",
         cursor=cur)
-    print("[渠道Q4/Q3]", r2["rows"][:3], "err=", r2["error"])
-    assert not r2["error"]
+    assert not r2["error"] and r2["row_count"] > 0
 
     # 6) 只读拦截
-    bad = sql_tool.run_sql("DROP TABLE orders")
+    bad = sql_tool.run_sql("DROP TABLE enterprise_day")
     print("[只读拦截]", bad["error"])
     assert bad["error"]
 

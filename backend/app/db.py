@@ -1,20 +1,40 @@
-"""DuckDB 连接与视图注册：内存库，启动时把 7 个 CSV 注册为英文别名视图。"""
+"""DuckDB 连接与视图注册：启动时把两张日表注册为英文别名视图。"""
 from __future__ import annotations
 import duckdb
 from .config import DATA_DIR
 
 # 中文表名 -> 英文别名（SQL 中建议用英文别名，避免引号负担）
 ALIASES = {
-    "fact_订单": ("orders", "fact_订单.csv"),
-    "fact_订单明细": ("items", "fact_订单明细.csv"),
-    "fact_月度目标": ("target", "fact_月度目标.csv"),
-    "dim_日期": ("d_date", "dim_日期.csv"),
-    "dim_客户": ("d_cust", "dim_客户.csv"),
-    "dim_门店": ("d_store", "dim_门店.csv"),
-    "dim_商品": ("d_prod", "dim_商品.csv"),
+    "fact_企业日": ("enterprise_day", "fact_企业日.csv"),
+    "fact_用户日": ("user_day", "fact_用户日.csv"),
+}
+
+_ENTERPRISE_INT = {
+    "enterprise_user_count", "daily_login_user_count", "daily_login_cnt",
+    "c2c_msg_cnt", "group_msg_cnt", "ai_official_comm_user_cnt", "ai_official_call_cnt",
+    "contact_chg_cnt", "quick_notice_msg_cnt", "ct_total_reach_cnt",
+    "group_invt_cnt", "friend_req_cnt", "login_dev_cnt",
 }
 
 _conn: duckdb.DuckDBPyConnection | None = None
+
+
+def _view_sql(alias: str, path: str, integer_columns: set[str]) -> str:
+    describe = duckdb.connect().execute(
+        "DESCRIBE SELECT * FROM read_csv_auto(?, header=true, all_varchar=true)",
+        [path],
+    ).fetchall()
+    pieces = []
+    for name, *_rest in describe:
+        if name in integer_columns:
+            pieces.append(f'TRY_CAST("{name}" AS INTEGER) AS "{name}"')
+        else:
+            pieces.append(f'"{name}"')
+    select = ", ".join(pieces)
+    return (
+        f"CREATE OR REPLACE VIEW {alias} AS "
+        f"SELECT {select} FROM read_csv_auto('{path}', header=true, all_varchar=true)"
+    )
 
 
 def init_db() -> duckdb.DuckDBPyConnection:
@@ -23,10 +43,8 @@ def init_db() -> duckdb.DuckDBPyConnection:
         return _conn
     _conn = duckdb.connect(":memory:")
     for _cn, (alias, fname) in ALIASES.items():
-        _conn.execute(
-            f'CREATE OR REPLACE VIEW {alias} AS '
-            f"SELECT * FROM read_csv_auto('{DATA_DIR / fname}', header=true)"
-        )
+        integers = _ENTERPRISE_INT if alias == "enterprise_day" else set()
+        _conn.execute(_view_sql(alias, str(DATA_DIR / fname), integers))
     return _conn
 
 
@@ -43,11 +61,6 @@ def new_cursor() -> duckdb.DuckDBPyConnection:
 
 # 给 LLM 的表别名与关键字段说明（写进工具提示，避免猜表名）
 ALIAS_DOC = {
-    "orders": "fact_订单（订单级，金额/渠道/状态）",
-    "items": "fact_订单明细（订单商品行，类目结构分析）",
-    "target": "fact_月度目标（门店月度销售/毛利/订单量目标）",
-    "d_date": "dim_日期（年/季度/月/年月/促销标记）",
-    "d_cust": "dim_客户（客户等级/企业客户）",
-    "d_store": "dim_门店（大区/城市/渠道类型）",
-    "d_prod": "dim_商品（一/二/三级类目/品牌）",
+    "enterprise_day": "fact_企业日（一家企业一天，dt 为 yyyyMMdd）",
+    "user_day": "fact_用户日（一个用户一天，dt 为 yyyy-MM-dd，计数字段是字符串）",
 }

@@ -1,89 +1,100 @@
-# 业务语义层：认证指标。表达式从原语义文件原样迁入。
+# 业务语义层：认证指标。问句先对上这里的名称，再按表达式取数。
 metrics:
-  - code: sales_amount
-    name: 销售额
-    synonyms: [销售额, 营收, 成交额, 收入, 营业额]
+  - code: message_user_count
+    name: 消息功能使用人数
+    synonyms: [消息功能使用人数, 消息功能日活, 发消息的人数]
     kind: base
-    dataset: orders
-    expression: "SUM(实付金额) - SUM(退款金额)"
-    additivity: additive
-    unit: 元
-    dims: [channel, region, store, category_l1, customer_grade, promo, month, quarter, payment, order_status]
-    policy_refs: [pol_use_certified, pol_money_display]
+    dataset: user_day
+    expression: "COUNT(DISTINCT user_id) FILTER (TRY_CAST(msg_send_cnt AS INTEGER) > 0)"
+    unit: 人
+    policy_refs: [pol_use_certified, pol_cast_counts]
 
-  - code: order_count
-    name: 订单量
-    synonyms: [订单数, 单量, 成交订单数, 订单笔数]
+  - code: workbench_user_count
+    name: 工作台使用人数
+    synonyms: [工作台使用人数, 用过工作台的人数, 工作台日活]
     kind: base
-    dataset: orders
-    expression: "COUNT(DISTINCT 订单ID)"
-    additivity: additive
-    unit: 单
-    dims: [channel, region, store, customer_grade, promo, month, quarter, payment]
-    policy_refs: [pol_use_certified]
+    dataset: user_day
+    expression: "COUNT(DISTINCT user_id) FILTER (TRY_CAST(workbench_app_click_cnt AS INTEGER) > 0)"
+    unit: 人
+    policy_refs: [pol_use_certified, pol_cast_counts, pol_workbench_detail]
 
-  - code: gross_profit
-    name: 毛利额
-    synonyms: [毛利, 毛利总额]
+  - code: member_band_count
+    name: 通讯录成员数分段
+    synonyms: [通讯录成员数大于等于1万, 通讯录成员数不足1万, 企业用户数大于等于1万, 规模大于等于1万]
     kind: base
-    dataset: orders
-    expression: "SUM(毛利额)"
-    additivity: additive
-    unit: 元
-    dims: [channel, region, store, category_l1, customer_grade, month, quarter]
-    policy_refs: [pol_use_certified, pol_money_display]
+    dataset: enterprise_day
+    expression: "同一 dt 上分别 COUNT(DISTINCT enterprise_id)，条件为 enterprise_user_count >= 10000 与 enterprise_user_count < 10000"
+    unit: 家
+    policy_refs: [pol_use_certified, pol_member_count, pol_snapshot_enterprise]
 
-  - code: discount_amount
-    name: 折扣金额
-    synonyms: [优惠金额, 让利]
+  - code: ai_comm_enterprise_count
+    name: AI公务通信使用企业数
+    synonyms: [AI通信助手使用企业数, AI通话使用企业数]
     kind: base
-    dataset: orders
-    expression: "SUM(折扣金额)"
-    additivity: additive
-    unit: 元
-    dims: [channel, region, category_l1, promo, month]
+    dataset: enterprise_day
+    expression: "COUNT(DISTINCT enterprise_id) FILTER (ai_official_comm_user_cnt > 0)"
+    unit: 家
     policy_refs: [pol_use_certified]
 
-  - code: gross_margin
-    name: 毛利率
-    kind: derived
-    formula: "gross_profit / sales_amount"
-    unit: 比率
-    note: 毛利率等于毛利额除以销售额，分母为销售额。
-    policy_refs: [pol_use_certified]
+  - code: new_enterprise_count
+    name: 新建企业数
+    synonyms: [期间新建企业数, 新建企业]
+    kind: base
+    dataset: enterprise_day
+    expression: "create_time 落在窗口内的 COUNT(DISTINCT enterprise_id)"
+    unit: 家
+    policy_refs: [pol_use_certified, pol_new_enterprise]
 
-  - code: avg_order_value
-    name: 客单价
-    synonyms: [件单价均, 单均金额]
-    kind: derived
-    formula: "sales_amount / order_count"
-    unit: 元/单
-    note: 客单价等于销售额除以订单量。
-    policy_refs: [pol_use_certified]
+  - code: active_enterprise_count
+    name: 活跃企业数
+    synonyms: [活跃企业]
+    kind: base
+    dataset: enterprise_day
+    expression: "窗口最后一天 enterprise_active_group = 'active' 的 COUNT(DISTINCT enterprise_id)"
+    unit: 家
+    policy_refs: [pol_use_certified, pol_active_enterprise]
 
-  - code: discount_rate
-    name: 折扣率
-    synonyms: [折扣占比]
-    kind: derived
-    formula: "SUM(折扣金额) / SUM(商品金额)"
-    unit: 比率
-    note: 折扣率等于折扣金额除以商品金额。
-    policy_refs: [pol_use_certified]
+  - code: active_user_count
+    name: 活跃用户数
+    synonyms: [活跃人数, 活跃用户]
+    kind: base
+    dataset: user_day
+    expression: "窗口最后一天 user_active_group = '2' 的 COUNT(DISTINCT user_id)"
+    unit: 人
+    policy_refs: [pol_use_certified, pol_active_user]
 
-  - code: sales_target_rate
-    name: 销售目标达成率
-    synonyms: [销售达成率, 目标完成率]
-    kind: derived
-    formula: "sales_amount / SUM(目标.销售目标)"
-    unit: 比率
-    note: 需将月度目标按门店与年月对齐窗口后求和。
-    policy_refs: [pol_use_certified]
+  - code: registered_enterprise_count
+    name: 注册企业数
+    synonyms: [移动办公注册企业数, 移动办公总的注册企业数, 全国创建企业数]
+    kind: base
+    dataset: enterprise_day
+    expression: "指定 dt 的 COUNT(DISTINCT enterprise_id)"
+    unit: 家
+    policy_refs: [pol_use_certified, pol_registered_enterprise, pol_snapshot_enterprise, pol_keep_test_firms]
 
-  - code: gross_target_rate
-    name: 毛利目标达成率
-    synonyms: [毛利达成率]
-    kind: derived
-    formula: "gross_profit / SUM(目标.毛利目标)"
-    unit: 比率
-    note: 需将月度目标按门店与年月对齐窗口后求和。
-    policy_refs: [pol_use_certified]
+  - code: mau
+    name: 月活
+    synonyms: [移动办公月活, 季度活跃人数]
+    kind: base
+    dataset: user_day
+    expression: "窗口内至少一天满足日活条件的 COUNT(DISTINCT user_id)"
+    unit: 人
+    policy_refs: [pol_use_certified, pol_mau, pol_dau, pol_client_id]
+
+  - code: dau
+    name: 日活
+    synonyms: [移动办公日活]
+    kind: base
+    dataset: user_day
+    expression: "当天 TRY_CAST(daily_successful_login_count_any_client AS INTEGER) > 0 且 app_identifier_used = '5d3fdc22dbdd7a668be5fbff' 的 COUNT(DISTINCT user_id)"
+    unit: 人
+    policy_refs: [pol_use_certified, pol_dau, pol_client_id, pol_cast_counts]
+
+  - code: sku_order_count
+    name: 订购SKU个数
+    synonyms: [SKU订购个数, 当天订购SKU个数]
+    kind: base
+    dataset: enterprise_day
+    expression: "窗口内 purchase_dtl 的个数合计，不使用 hist_purchase_dtl"
+    unit: 个
+    policy_refs: [pol_use_certified, pol_purchase_snapshot]

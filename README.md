@@ -1,10 +1,10 @@
-# 智能问数 · 多专家并行分析 Demo
+# 移动天枢智能问数 · 多专家并行分析 Demo
 
-基于开源零售数据集（7 个 CSV），演示两件事：本体层与业务语义层分开治理，以及主从 Agent 按官方函数调用查数、派专家、给出可回溯证据。
+基于 2026 年上半年移动办公日表（企业日、用户日两张 CSV），演示两件事：本体层与业务语义层分开治理，以及主从 Agent 按官方函数调用查数、派专家、给出可回溯证据。
 
-用户用一句自然语言提问。主 Agent 自己决定查知识、写 SQL、先报告数值、再派专家。分析专家先写计划，再按同一套查数工具取数。每条结论可以回看 SQL 和结果。
+用户用一句自然语言提问。主 Agent 自己决定查知识、写 SQL、先报告数值、再派专家。分析专家先写计划，再按同一套查数工具取数。需要策略时再派运营专家。每条结论可以回看 SQL 和结果。
 
-> 数据来源：https://github.com/hccccc01333/powerbi-retail-analysis （只用 CN_Ecommerce_Ops 的 7 个 CSV）
+> 演示数据由 `scripts/build_tianshu_data.py` 生成，时间窗是 2026-01-01 至 2026-06-30。
 > 实现说明见 `docs/开发文档.md`。
 
 ## 一、快速启动
@@ -48,7 +48,7 @@ PYTHONPATH=backend ./.venv/bin/python scripts/graph_smoke.py
 
 ## 二、页面上能看到什么
 
-- 左上角标题下方是「本体」开关，字号与「智能问数」相同。默认开启。这一轮还在回答时不能切换，切换只影响之后发出的问题。
+- 左上角标题下方是「本体」开关，字号与「移动天枢智能问数平台」相同。默认开启。这一轮还在回答时不能切换，切换只影响之后发出的问题。
 - 还没提问时，欢迎语中间显示当前状态：「已开启本体知识访问」或「已关闭本体知识访问能力，Agent回答可信度降低」。
 - 回答结束后不自动把这句状态放在该轮末尾。只有用户拨动开关，才出现在这一轮末尾。下一轮不自动继承。
 - 本体关闭的那一轮，气泡下方有红字「本轮回答未使用本体知识」。本体开着的轮次没有这句。
@@ -58,19 +58,19 @@ PYTHONPATH=backend ./.venv/bin/python scripts/graph_smoke.py
 
 ## 三、演示问题
 
-- 问数：`2025年的销售额是多少？`
-- 问数：`2025年各渠道的销售额和订单量`
-- 分析：`2025年1季度和2季度的销售额是多少，变化的原因是什么？`
+- 问数：`2026年6月15日，移动办公日活是多少？`
+- 问数：`2026年6月30日，移动办公的注册企业数是多少？`
+- 分析：`2026年1季度和2季度的移动办公月活是多少，变化的原因是什么？有什么策略？`
 
 本体开启时，写 SQL 之前要先成功调用 `resolve_certified_metric` 和 `read_sql_plan`。本体关闭时，这两层工具不可用，先 `describe_schema` 再由模型自己写 SQL。数字是否不同不作为通过条件。
 
-`report` 成功后回到主 Agent，由它判断下一步。需要解释时再 `list_skills`、再 `dispatch`；只要数值时调用 `finish`。SQL、报告和派工不放在同一次回复里。代码不按问题里的关键词决定要不要分析。
+`report` 成功后回到主 Agent，由它判断下一步。需要解释时再 `list_analyze_subagent`、再 `dispatch`；只要数值时调用 `finish`。SQL、报告和派工不放在同一次回复里。代码不按问题里的关键词决定要不要分析。
 
 ## 四、目录
 
 ```
 智能问数/
-├── data/CN_Ecommerce_Ops/          # 7 个 CSV
+├── data/Tianshu_Flywheel/          # fact_企业日.csv、fact_用户日.csv
 ├── ontology/                       # 本体层：实体、值域、关系、策略。不含聚合公式
 │   ├── entities.yaml
 │   ├── value_domains.yaml
@@ -80,13 +80,18 @@ PYTHONPATH=backend ./.venv/bin/python scripts/graph_smoke.py
 │   ├── logical_datasets.yaml
 │   ├── certified_metrics.yaml
 │   └── sql_planner.yaml
-├── skills/                         # 六位分析专家，目录 id 不变；会话融合在 skills/_session/
-│   ├── value-price-breakdown/      # 量价结构拆解专家-小王
-│   ├── seasonality-diagnosis/      # 时序季节诊断专家-小黄
-│   ├── benchmark-target/           # 目标与门店对标专家-小李
-│   ├── customer-refund/            # 客群与退款诊断专家-小陈
-│   ├── margin-cost/                # 毛利成本结构专家-小周
-│   └── product-brand/              # 商品与品牌结构专家-小赵
+├── skills/                         # 六位分析专家、五位运营专家；会话融合在 skills/_session/
+│   ├── active-status/              # 活跃状态诊断专家-小王
+│   ├── industry-region/            # 行业地域诊断专家-小黄
+│   ├── feature-adoption/           # 功能采用诊断专家-小李
+│   ├── channel-source/             # 获客渠道诊断专家-小张
+│   ├── client-identity/            # 客户端与实名诊断专家-小赵
+│   ├── account-security/           # 账号安全诊断专家-小韩
+│   ├── acquire-ops/                # 获客运营专家-小冉
+│   ├── activate-ops/               # 激活运营专家-小许
+│   ├── retain-ops/                 # 留存运营专家-小刘
+│   ├── revenue-ops/                # 变现运营专家-小宋
+│   └── refer-ops/                  # 传播运营专家-小邓
 ├── backend/app/
 │   ├── main.py                     # FastAPI、SSE、静态页
 │   ├── llm.py                      # DeepSeek 流式：reasoning_content / content / tool_calls
@@ -101,21 +106,22 @@ PYTHONPATH=backend ./.venv/bin/python scripts/graph_smoke.py
 └── docs/开发文档.md
 ```
 
-DuckDB 视图：`orders`、`items`、`target`、`d_date`、`d_cust`、`d_store`、`d_prod`。
+DuckDB 视图：`enterprise_day`、`user_day`。
 
 ## 五、认证口径
 
 口径只存在 `semantic/certified_metrics.yaml`。提示词不预写公式。本体开启时，模型通过 `resolve_certified_metric` 读取。
 
-- 销售额 `sales_amount` = `SUM(实付金额) - SUM(退款金额)`
-- 订单量 `order_count` = `COUNT(DISTINCT 订单ID)`
-- 毛利额 `gross_profit` = `SUM(毛利额)`
-- 折扣金额 `discount_amount` = `SUM(折扣金额)`
-- 毛利率 = 毛利额 / 销售额
-- 客单价 = 销售额 / 订单量
-- 折扣率 = `SUM(折扣金额) / SUM(商品金额)`
-- 销售目标达成率 = 销售额 / 销售目标
-- 毛利目标达成率 = 毛利额 / 毛利目标
+- 注册企业数：指定日期的 `enterprise_id` 去重
+- 通讯录成员数分段：同一天按 `enterprise_user_count` 是否达到 1 万分别去重
+- 新建企业数：`create_time` 落在窗口内再去重
+- 活跃企业数：窗口最后一天 `enterprise_active_group = 'active'`
+- 活跃用户数：窗口最后一天 `user_active_group = '2'`
+- 日活：当天登录次数大于 0 且客户端为移动办公的用户去重
+- 月活：窗口内至少一天满足日活条件的用户去重
+- 消息功能使用人数、工作台使用人数：对应次数字段大于 0 的用户去重
+- AI公务通信使用企业数：`ai_official_comm_user_cnt > 0` 的企业去重
+- 订购SKU个数：只汇总当天 `purchase_dtl`，不用历史累计
 
 `sql_planner.yaml` 只写来源表、时间列、允许的关系、扇出注意。不写现成的 `SELECT`。
 

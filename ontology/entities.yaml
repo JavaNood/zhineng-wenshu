@@ -1,112 +1,88 @@
 # 本体层：实体。只描述业务对象和属性含义，不写聚合公式。
 entities:
-  - name: 订单
-    grain: 一行一个订单
-    identifier: 订单ID
-    description: 订单级交易事实
+  - name: 企业
+    grain: 一行一个企业的一天
+    identifier: enterprise_id+dt
+    description: 移动办公注册企业的日快照。dt 为 yyyyMMdd。
     attributes:
-      - {name: 订单ID, desc: 订单唯一编号，去重计数用, synonyms: [订单号]}
-      - {name: 订单日期, desc: 订单发生日期，关联日期实体}
-      - {name: 订单时间, desc: 下单时间}
-      - {name: 客户ID, desc: 关联客户实体}
-      - {name: 门店ID, desc: 关联门店实体}
-      - {name: 销售渠道, desc: 订单来源渠道}
-      - {name: 支付方式, desc: 支付渠道}
-      - {name: 订单状态, desc: 已完成、已发货、待发货、已退款、已取消}
-      - {name: 商品金额, desc: 优惠前商品原始金额}
-      - {name: 折扣金额, desc: 订单优惠金额}
-      - {name: 运费, desc: 订单运费}
-      - {name: 实付金额, desc: 客户实际支付金额}
-      - {name: 退款金额, desc: 退款金额}
-      - {name: 成本金额, desc: 订单对应成本}
-      - {name: 毛利额, desc: 订单毛利}
-      - {name: 是否新客首单, desc: 是或否，客户首单标记}
-    policy_refs: [pol_refund_filter, pol_join_whitelist, pol_time_grain]
+      - {name: dt, desc: 企业日分区，格式 yyyyMMdd，没有单独的 p_date}
+      - {name: enterprise_id, desc: 企业唯一标识，去重计数用}
+      - {name: enterprise_name, desc: 企业名称，查某一家企业时用}
+      - {name: enterprise_status, desc: 存续、在业、注销}
+      - {name: enterprise_province, desc: 企业注册省份}
+      - {name: enterprise_city, desc: 企业注册地市}
+      - {name: primary_industry, desc: 一级行业}
+      - {name: secondary_industry, desc: 二级行业}
+      - {name: enterprise_name_category, desc: 企业名称分类，1到3是内部企业}
+      - {name: is_certified_enterprise, desc: 1是认证企业，0不是}
+      - {name: create_time, desc: 企业创建时间，期间新建企业用它}
+      - {name: enterprise_user_count, desc: 通讯录成员数，也叫企业用户数或规模}
+      - {name: enterprise_active_group, desc: 企业活跃分组，active 表示近一周有登录}
+      - {name: enterprise_channel_id, desc: 企业来源渠道}
+      - {name: daily_login_user_count, desc: 当天登录该企业的用户数}
+      - {name: daily_login_cnt, desc: 当天登录次数}
+      - {name: c2c_msg_cnt, desc: 当天单聊消息条数}
+      - {name: group_msg_cnt, desc: 当天群聊消息条数}
+      - {name: ai_official_comm_user_cnt, desc: 当天 AI 公务通信使用人数}
+      - {name: ai_official_call_cnt, desc: 当天 AI 公务通信通话次数}
+      - {name: contact_chg_cnt, desc: 当天通讯录变更次数}
+      - {name: purchase_dtl, desc: 当天订购的 SKU 及个数，JSON}
+      - {name: hist_purchase_dtl, desc: 累计订购快照，不是当天新增}
+      - {name: quick_notice_msg_cnt, desc: 当天快通知条数}
+      - {name: ct_total_reach_cnt, desc: 当天触达次数}
+      - {name: group_invt_cnt, desc: 当天群邀请次数}
+      - {name: friend_req_cnt, desc: 当天好友申请次数}
+      - {name: login_dev_cnt, desc: 当天登录设备数}
+      - {name: is_blacklist, desc: 1是黑名单企业，0不是}
+    policy_refs: [pol_registered_enterprise, pol_member_count, pol_snapshot_enterprise, pol_new_enterprise, pol_active_enterprise, pol_internal, pol_purchase_snapshot, pol_date_align, pol_keep_test_firms]
 
-  - name: 订单明细
-    grain: 一行一个订单商品行
-    identifier: 订单明细ID
-    description: 订单商品明细，用于类目结构和商品贡献
+  - name: 用户
+    grain: 一行一个用户的一天
+    identifier: user_id+dt
+    description: 用户日行为。dt 为 yyyy-MM-dd。计数字段是字符串。
     attributes:
-      - {name: 订单明细ID, desc: 明细唯一编号}
-      - {name: 订单ID, desc: 关联订单实体}
-      - {name: 商品ID, desc: 关联商品实体}
-      - {name: 数量, desc: 购买数量}
-      - {name: 成交单价, desc: 实际成交单价}
-      - {name: 成交金额, desc: 明细行成交金额}
-      - {name: 折扣金额, desc: 明细行优惠金额}
-      - {name: 成本金额, desc: 明细行成本}
-      - {name: 毛利额, desc: 明细行毛利}
-    policy_refs: [pol_join_whitelist]
-
-  - name: 月度目标
-    grain: 一行一个门店一个月的目标
-    identifier: 门店ID+年月
-    description: 门店月度目标，达成率分母来源
-    attributes:
-      - {name: 年月, desc: 格式 YYYY-MM，关联日期实体}
-      - {name: 门店ID, desc: 关联门店实体}
-      - {name: 销售目标, desc: 月度销售目标}
-      - {name: 毛利目标, desc: 月度毛利目标}
-      - {name: 订单量目标, desc: 月度订单量目标}
-    policy_refs: [pol_join_whitelist, pol_time_grain]
+      - {name: dt, desc: 用户日分区，格式 yyyy-MM-dd}
+      - {name: user_id, desc: 用户唯一标识，去重计数用}
+      - {name: operator, desc: 运营商，移动、联通、电信}
+      - {name: user_enterprise_attribute, desc: 1内部，2外部，3个人}
+      - {name: is_user_real_name_authenticated, desc: 1已实名，0未实名}
+      - {name: is_v_network_user, desc: 1是V网用户，只表示身份}
+      - {name: app_identifier_used, desc: 当天使用的客户端 id}
+      - {name: terminal_version, desc: 终端版本，不能用来判断客户端}
+      - {name: hardware_device_model, desc: 设备型号}
+      - {name: enterprise_id, desc: 逗号分隔的企业 id，个人用户可以为空}
+      - {name: province, desc: 用户省份}
+      - {name: city, desc: 用户地市}
+      - {name: daily_successful_login_count_any_client, desc: 当天登录成功次数，字符串}
+      - {name: user_active_group, desc: 用户活跃分组，2表示近一周有登录}
+      - {name: msg_send_cnt, desc: 发送消息数，字符串}
+      - {name: msg_single_send_cnt, desc: 单聊发送数，字符串}
+      - {name: call_total_cnt, desc: 通话次数，字符串}
+      - {name: contact_func_total_use_cnt, desc: 通讯录功能使用次数，字符串}
+      - {name: contact_func_search_cnt, desc: 通讯录搜索次数，字符串}
+      - {name: contact_func_add_emp_cnt, desc: 添加企业成员次数，字符串}
+      - {name: contact_func_del_emp_cnt, desc: 删除企业成员次数，字符串}
+      - {name: workbench_app_click_cnt, desc: 工作台点击次数，字符串}
+      - {name: workbench_click_details, desc: 应用名=次数，多项用分号分隔}
+      - {name: search_func_use_cnt, desc: 搜索功能使用次数，字符串}
+      - {name: quick_notify_send_total_cnt, desc: 快通知发送条数，字符串}
+      - {name: up_req_to_robot_cnt, desc: 向机器人发送的次数，字符串}
+      - {name: sku_buy_cnt, desc: 当天订购的 SKU 个数，字符串}
+      - {name: sku_buy_detail, desc: SKU名=个数}
+      - {name: daily_unique_login_devices, desc: 当天登录设备数，字符串}
+      - {name: is_overseas_ip_included_in_login, desc: 1出现过境外IP，0没有}
+      - {name: is_new_device_used_in_login_within_half_year, desc: 1半年内用过新设备，0没有}
+      - {name: is_abnormal_login_time_behavior_present, desc: 1有异常时段登录，0没有}
+      - {name: frd_add_req_cnt, desc: 好友申请次数，字符串}
+      - {name: grp_new_cnt, desc: 当天新建群次数，字符串}
+    policy_refs: [pol_dau, pol_mau, pol_client_id, pol_active_user, pol_cast_counts, pol_friend_uv, pol_workbench_detail, pol_multi_enterprise, pol_no_invented_feature]
 
   - name: 日期
-    grain: 一行一天，2023-01-01 至 2025-12-31
-    identifier: 日期
-    description: 日期维度
+    grain: 问句里的日、月、季度
+    identifier: dt
+    description: 时间表达。没有独立日期表，筛选落在企业或用户的 dt 上。
     attributes:
-      - {name: 日期, desc: 主键}
-      - {name: 年, desc: 如 2025}
-      - {name: 季度, desc: 如 Q1}
-      - {name: 月, desc: 1 到 12}
-      - {name: 年月, desc: YYYY-MM}
-      - {name: 周, desc: 年内周序}
-      - {name: 星期, desc: 星期几}
-      - {name: 是否周末, desc: 是或否}
-      - {name: 是否月初, desc: 是或否}
-      - {name: 促销标记, desc: 日常、大促、会员日}
-    policy_refs: [pol_time_grain]
-
-  - name: 客户
-    grain: 一行一个客户
-    identifier: 客户ID
-    description: 客户维度
-    attributes:
-      - {name: 客户ID, desc: 主键}
-      - {name: 客户等级, desc: 普通、银卡、金卡、黑金}
-      - {name: 性别, desc: 男、女、未知}
-      - {name: 注册省份, desc: 注册省份}
-      - {name: 注册城市, desc: 注册城市}
-      - {name: 注册日期, desc: 注册日期}
-      - {name: 是否企业客户, desc: 是或否}
-    policy_refs: [pol_join_whitelist]
-
-  - name: 门店
-    grain: 一行一个门店
-    identifier: 门店ID
-    description: 门店维度
-    attributes:
-      - {name: 门店ID, desc: 主键}
-      - {name: 门店名称, desc: 门店名}
-      - {name: 大区, desc: 华东、华南、华北、西南、华中、东北、西北}
-      - {name: 省份, desc: 所在省}
-      - {name: 城市, desc: 所在市}
-      - {name: 渠道类型, desc: 综合或线下门店}
-      - {name: 开业日期, desc: 开业日期}
-    policy_refs: [pol_join_whitelist]
-
-  - name: 商品
-    grain: 一行一个商品
-    identifier: 商品ID
-    description: 商品维度
-    attributes:
-      - {name: 商品ID, desc: 主键}
-      - {name: 商品名称, desc: 商品名}
-      - {name: 一级类目, desc: 家电、数码、美妆、食品、服饰、母婴、家居}
-      - {name: 二级类目, desc: 二级分类}
-      - {name: 三级类目, desc: 三级分类}
-      - {name: 品牌, desc: 品牌}
-      - {name: 标价, desc: 挂牌价}
-      - {name: 成本价, desc: 成本价}
-    policy_refs: [pol_join_whitelist]
+      - {name: dt, desc: 统一成 yyyy-MM-dd 后再比较}
+      - {name: month, desc: 自然月}
+      - {name: quarter, desc: 一季度是1到3月，二季度是4到6月}
+    policy_refs: [pol_date_align]

@@ -82,6 +82,7 @@ export function useQa() {
   const [skillView, setSkillView] = useState<{ title: string; text: string } | null>(null);
   const closeRef = useRef<() => void>(() => {});
   const sessionRef = useRef("");
+  const [sessionId, setSessionId] = useState("");
   const askRef = useRef<any>(null);
 
   const loadModels = useCallback(async () => {
@@ -290,6 +291,7 @@ export function useQa() {
         start = await startChat(question, model, ontologyEnabled);
       }
       sessionRef.current = start.session_id;
+      setSessionId(start.session_id);
       closeRef.current = connectStream(start.session_id, handleEvent, () => {
         if (!askRef.current) setBusy(false);
       });
@@ -350,6 +352,12 @@ export function useQa() {
 
   const closeSkill = useCallback(() => setSkillView(null), []);
 
+  const forgetMemory = useCallback(() => {
+    const id = sessionRef.current;
+    if (!id) return;
+    void fetch(`/api/session/${id}/forget`, { method: "POST" });
+  }, []);
+
   const reset = useCallback(() => {
     closeRef.current?.();
     setBusy(false);
@@ -359,7 +367,7 @@ export function useQa() {
     models, model, setModel, keyOk, busy, intent, plan, agents, logs, trace,
     timeline, dispatchAt, strategyDispatchAt,
     chatAnswer, mainAnswer, consensus, divergences, summary, suggestions, evidences, tokens, error,
-    askCard: ask, askError, askStatus, created, skillView,
-    loadModels, ask: askQuestion, reply, openSkill, closeSkill, reset,
+    askCard: ask, askError, askStatus, created, skillView, sessionId,
+    loadModels, ask: askQuestion, reply, openSkill, closeSkill, reset, forgetMemory,
   };
 }

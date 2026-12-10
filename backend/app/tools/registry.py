@@ -10,5 +10,5 @@ TOOL_SPECS = [
     {"name": "resolve_certified_metric", "layer": "semantic", "desc": "把自然语言指标对齐认证指标。"},
     {"name": "read_sql_plan", "layer": "semantic", "desc": "读取指标的 SQL 规划约束，不返回可执行 SQL。"},
     {"name": "describe_schema", "layer": "physical", "desc": "读取视图别名、来源文件、列名和类型。"},
-    {"name": "list_skills", "layer": "orchestrator", "desc": "列出分析专家。"},
+    {"name": "list_analyze_subagent", "layer": "orchestrator", "desc": "列出分析专家。"},
 ]

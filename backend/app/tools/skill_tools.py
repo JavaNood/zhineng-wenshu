@@ -1,4 +1,4 @@
-"""Skill 工具：list_skills 供主 Agent 选择；skill_card 把 SKILL.md 渲染给子 Agent。"""
+"""Skill 工具：list_analyze_subagent 供主 Agent 选择；skill_card 把 SKILL.md 渲染给子 Agent。"""
 from __future__ import annotations
 import json
 from ..skills import loader as skilllib

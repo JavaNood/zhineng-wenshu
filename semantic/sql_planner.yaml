@@ -1,72 +1,78 @@
-# 业务语义层：SQL 规划约束。不包含针对具体问题写好的 SELECT。
+# 业务语义层：SQL 规划约束。不写现成的 SELECT。
 plans:
-  - metric: sales_amount
-    dataset: orders
-    time_column: 订单日期
-    grain: 订单
-    group_hints:
-      - 按销售渠道分组时用 orders 自身的销售渠道，不必另找关系
+  - metric: message_user_count
+    dataset: user_day
+    time_column: dt
+    grain: 用户日
     relations: []
-    fanout: 订单级金额不要直接对 items 求和。按类目下钻时才使用 rel_item_order 与 rel_item_product，明细行会放大订单级金额。
+    fanout: 用户 dt 是 yyyy-MM-dd。人数按 user_id 去重，先把 msg_send_cnt 转成整数并要求大于 0。不要把消息条数求和当成人数。
 
-  - metric: order_count
-    dataset: orders
-    time_column: 订单日期
-    grain: 订单
-    group_hints:
-      - 计数列是订单ID，按渠道、大区、门店分组时保持订单去重
+  - metric: workbench_user_count
+    dataset: user_day
+    time_column: dt
+    grain: 用户日
     relations: []
-    fanout: 不要把明细行数当成订单量。关联 items 后必须按订单ID 去重。
+    fanout: 人数按 user_id 去重，workbench_app_click_cnt 转成整数后大于 0。某个应用的点击从 workbench_click_details 按“应用名=次数”拆开。
 
-  - metric: gross_profit
-    dataset: orders
-    time_column: 订单日期
-    grain: 订单
+  - metric: member_band_count
+    dataset: enterprise_day
+    time_column: dt
+    grain: 企业日
     relations: []
-    fanout: 订单级毛利额不要直接对 items 的毛利额求和。
+    fanout: 只取问句里的那一个 dt，格式 yyyyMMdd。同一天分别数 enterprise_user_count 大于等于 10000 和小于 10000 的 enterprise_id。不要把用户表行数当成成员数。
 
-  - metric: discount_amount
-    dataset: orders
-    time_column: 订单日期
-    grain: 订单
+  - metric: ai_comm_enterprise_count
+    dataset: enterprise_day
+    time_column: dt
+    grain: 企业日
     relations: []
-    fanout: 使用 orders 上的折扣金额。明细折扣是另一粒度。
+    fanout: 企业 dt 是 yyyyMMdd。ai_official_comm_user_cnt 大于 0 的 enterprise_id 去重。问一段时期时，用该时期内至少一天大于 0 的企业去重，不要把每天的企业数相加。
 
-  - metric: gross_margin
-    dataset: orders
-    time_column: 订单日期
-    grain: 订单
-    depends_on: [gross_profit, sales_amount]
+  - metric: new_enterprise_count
+    dataset: enterprise_day
+    time_column: create_time
+    grain: 企业
     relations: []
-    fanout: 分子分母都在订单粒度上计算后再相除。
+    fanout: 用 create_time 落在窗口内，再按 enterprise_id 去重。不要用注册日字段，库里没有 registration_time。
 
-  - metric: avg_order_value
-    dataset: orders
-    time_column: 订单日期
-    grain: 订单
-    depends_on: [sales_amount, order_count]
+  - metric: active_enterprise_count
+    dataset: enterprise_day
+    time_column: dt
+    grain: 企业日
     relations: []
-    fanout: 先得到销售额和去重订单量，再相除。
+    fanout: 取窗口最后一天，enterprise_active_group 等于 active，enterprise_id 去重。这不是当天登录人数，也不是日活。
 
-  - metric: discount_rate
-    dataset: orders
-    time_column: 订单日期
-    grain: 订单
+  - metric: active_user_count
+    dataset: user_day
+    time_column: dt
+    grain: 用户日
     relations: []
-    fanout: 分子折扣金额、分母商品金额都取 orders。
+    fanout: 取窗口最后一天，user_active_group 等于 2，user_id 去重。2 表示近一周有登录，不是当天登录。
 
-  - metric: sales_target_rate
-    dataset: orders
-    time_column: 订单日期
-    grain: 订单对齐到门店月
-    depends_on: [sales_amount]
-    relations: [rel_order_store, rel_target_store, rel_target_date]
-    fanout: 销售目标在 target。按门店与年月对齐后再求和，不要用全期目标做分母。
+  - metric: registered_enterprise_count
+    dataset: enterprise_day
+    time_column: dt
+    grain: 企业日
+    relations: []
+    fanout: 只取问句里的那一个 dt，格式 yyyyMMdd，enterprise_id 去重。不要用 COUNT(*)，不要默认排除测试企业或注销企业。
 
-  - metric: gross_target_rate
-    dataset: orders
-    time_column: 订单日期
-    grain: 订单对齐到门店月
-    depends_on: [gross_profit]
-    relations: [rel_order_store, rel_target_store, rel_target_date]
-    fanout: 毛利目标在 target。按门店与年月对齐后再求和。
+  - metric: mau
+    dataset: user_day
+    time_column: dt
+    grain: 用户日
+    relations: []
+    fanout: 用户 dt 是 yyyy-MM-dd。一季度是 1 月到 3 月，二季度是 4 月到 6 月。月活是窗口内至少一天登录次数大于 0 且客户端为 5d3fdc22dbdd7a668be5fbff 的 user_id 去重。不要把每天的人数加总。
+
+  - metric: dau
+    dataset: user_day
+    time_column: dt
+    grain: 用户日
+    relations: []
+    fanout: 只取问句里的那一天。登录次数字段先转整数，大于 0，并且 app_identifier_used 等于 5d3fdc22dbdd7a668be5fbff。按 user_id 去重。不要用 terminal_version 判断移动办公。
+
+  - metric: sku_order_count
+    dataset: enterprise_day
+    time_column: dt
+    grain: 企业日
+    relations: []
+    fanout: 只汇总窗口内 purchase_dtl。hist_purchase_dtl 是累计快照，不能相加。用户侧的当天订购看 sku_buy_cnt，同样先转整数。

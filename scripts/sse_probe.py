@@ -1,7 +1,7 @@
 """临时：消费 SSE 事件序列，确诊 consensus/final 是否发出及内容长度。"""
 import json, urllib.request, sys
 
-QUESTION = sys.argv[1] if len(sys.argv) > 1 else "2025、2024年的销售额分别是多少，有什么变化，变化的原因是什么？"
+QUESTION = sys.argv[1] if len(sys.argv) > 1 else "2026年6月30日，移动办公的注册企业数是多少？"
 MODEL = sys.argv[2] if len(sys.argv) > 2 else "deepseek-chat"
 
 req = urllib.request.Request(

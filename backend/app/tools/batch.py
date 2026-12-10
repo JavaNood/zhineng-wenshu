@@ -9,7 +9,7 @@ MAX_TOOLS = 4
 ONTOLOGY_TOOLS = {"read_entity", "read_value_domain", "read_relations", "read_policies"}
 SEMANTIC_TOOLS = {"read_logical_dataset", "resolve_certified_metric", "read_sql_plan"}
 KNOWLEDGE_TOOLS = ONTOLOGY_TOOLS | SEMANTIC_TOOLS
-ORCH_TOOLS = {"list_skills", "list_strategy_skills", "dispatch", "report", "finish"}
+ORCH_TOOLS = {"list_analyze_subagent", "list_strategy_subagent", "dispatch", "report", "finish"}
 
 
 _NESTED_KEYS = ("args", "arguments", "input", "parameters")
@@ -107,7 +107,7 @@ def _reason(tool: dict, *, names: set[str], total: int, ontology_enabled: bool,
     if name == "dispatch":
         if "run_sql" in names or "report" in names:
             return "同批里还要先把数值报告给用户，这一轮不派工"
-        if "list_skills" in names or "list_strategy_skills" in names:
+        if "list_analyze_subagent" in names or "list_strategy_subagent" in names:
             return "同批里有专家目录，还没看见名单，这一轮不派工"
         if listed_kind == "strategy":
             if not analysis_ready:
@@ -116,7 +116,7 @@ def _reason(tool: dict, *, names: set[str], total: int, ontology_enabled: bool,
                 return "这轮已经派出运营专家"
             return None
         if not skills_listed:
-            return "还没有 list_skills"
+            return "还没有 list_analyze_subagent"
         if has_sql and not reported:
             return "数值还没有 report 给用户"
         if analysis_dispatched:
@@ -130,16 +130,16 @@ def _reason(tool: dict, *, names: set[str], total: int, ontology_enabled: bool,
         if not str(tool.get("text") or "").strip():
             return "report 缺少 text"
         return None
-    if name == "list_skills":
+    if name == "list_analyze_subagent":
         if "run_sql" in names:
             return "同批里有尚未返回的 SQL，这一轮不查看专家"
         if "report" in names:
             return "同批里有 report，先把数值报告给用户，这一轮不查看专家"
-        if "list_strategy_skills" in names:
+        if "list_strategy_subagent" in names:
             return "同批里有运营专家目录，这一轮不查看分析专家"
         return None
-    if name == "list_strategy_skills":
-        if names & {"run_sql", "report", "dispatch", "list_skills"}:
+    if name == "list_strategy_subagent":
+        if names & {"run_sql", "report", "dispatch", "list_analyze_subagent"}:
             return "同批里还有别的步骤，这一轮不查看运营专家"
         if not analysis_ready:
             return "还没有分析汇总。请先派出分析专家并看到结论；若上一问已经有分析汇总，确认事实里写了分析再调用。"
@@ -175,9 +175,9 @@ def run_readonly(tool: dict, session_id: str | None = None) -> str:
         return knowledge_tools.read_sql_plan(_arg(tool, "metric", "name", "metric_name", "query", "question"))
     if name == "describe_schema":
         return sql_tool.describe_schema(_arg(tool, "table", "name"))
-    if name == "list_skills":
+    if name == "list_analyze_subagent":
         return skill_tools.list_skills(session_id)
-    if name == "list_strategy_skills":
+    if name == "list_strategy_subagent":
         return skill_tools.list_strategy_skills(session_id)
     return f"未知工具 {name}"
 

@@ -1,17 +1,59 @@
 # 本体层：策略。只写规则，不写聚合公式。
 policies:
-  - id: pol_money_display
-    summary: 金额单位与展示精度
-    text: 金额单位为人民币元，展示保留两位小数。
-  - id: pol_time_grain
-    summary: 时间必须落到日期实体
-    text: 时间表达必须落到日期实体的年、季度、月或年月。环比、同比要写明对照窗口。
-  - id: pol_refund_filter
-    summary: 退款与取消的过滤
-    text: 退款、取消订单不额外剔除。若只要成交订单，须在 SQL 中显式过滤订单状态，并在结论中注明。
-  - id: pol_join_whitelist
-    summary: 只允许已登记的关系
-    text: 关联只能使用关系文件中的关系 id，禁止临场猜测关联。
+  - id: pol_registered_enterprise
+    summary: 注册企业查企业日表
+    text: 问注册企业、移动办公企业或全国创建企业，查企业日表。认证、V网、客户端都不是注册企业的过滤条件。
+  - id: pol_member_count
+    summary: 通讯录成员数是企业字段
+    text: 通讯录成员数、企业用户数、规模都是 enterprise_user_count。不要把用户表行数当成成员数。
+  - id: pol_snapshot_enterprise
+    summary: 截止某日按分区去重
+    text: 截止某一天的企业数，是该 dt 分区里 enterprise_id 去重。不要用 COUNT(*)，也不要把多天行数加总。
+  - id: pol_new_enterprise
+    summary: 新建企业看创建时间
+    text: 某一段时间新建的企业，用 create_time 落在这段时间里，再按 enterprise_id 去重。库里没有 registration_time。
+  - id: pol_active_enterprise
+    summary: 活跃企业是分组不是当天登录
+    text: 活跃企业是窗口最后一天 enterprise_active_group 等于 active 的企业去重。它不是当天登录人数，也不是日活。
+  - id: pol_active_user
+    summary: 活跃用户是分组2
+    text: 活跃用户是 user_active_group 等于 2 的用户去重。2 表示近一周有登录，不是当天登录。
+  - id: pol_dau
+    summary: 日活是当天登录且用移动办公
+    text: 日活是当天登录成功次数大于 0、且 app_identifier_used 等于移动办公客户端 id 的用户去重。不要用登录次数求和代替人数。
+  - id: pol_mau
+    summary: 月活是期间至少一天日活
+    text: 月活或季度活跃人数，是该月或该季度里至少有一天满足日活条件的用户去重。不要把每天的人数加总。
+  - id: pol_client_id
+    summary: 客户端看标识不看版本
+    text: 移动办公是客户端 id 5d3fdc22dbdd7a668be5fbff。量子密讯是 649be446ca68ce13b609e27d，审芯是 65e6d31a7b69e028b2d62d1d。terminal_version 不能用来判断客户端。
+  - id: pol_internal
+    summary: 内部企业看名称分类
+    text: 内部企业是 enterprise_name_category 属于 1、2、3。分类 1 和 2 的名称里没有中移、移动、铁通、宽带。中移互联网有限公司按 enterprise_name 精确查找。
+  - id: pol_date_align
+    summary: 两表日期格式不同
+    text: 企业 dt 是 yyyyMMdd，用户 dt 是 yyyy-MM-dd。两表一起看时先把日期转成同一种格式。没有 p_date，也没有独立日期表。
+  - id: pol_cast_counts
+    summary: 用户计数字段先转整数
+    text: 用户表里带计次含义的字段是字符串。比较、求和前 CAST 成整数。
+  - id: pol_friend_uv
+    summary: 好友人数只算大于0
+    text: 问加过好友的人数时，只统计 frd_add_req_cnt 转成整数后大于 0 的用户。问人数分布时保留 0 次的人。
+  - id: pol_workbench_detail
+    summary: 工作台明细按应用拆
+    text: workbench_click_details 的格式是“应用名=次数”，多项用分号分隔。问某个应用的点击时按这个格式拆开。
+  - id: pol_purchase_snapshot
+    summary: 历史订购不是当天订购
+    text: 期间订购 SKU 个数只汇总 purchase_dtl 或用户表的 sku_buy_cnt。hist_purchase_dtl 是累计快照，不能和当天订购相加。
+  - id: pol_multi_enterprise
+    summary: 一个人可以属于多家企业
+    text: 用户 enterprise_id 可以是多个企业 id。按企业统计用户时先拆开，再按 user_id 去重。
+  - id: pol_keep_test_firms
+    summary: 不默认剔除测试企业
+    text: 问注册企业数时不要默认排除测试企业或注销企业。注销企业不能标成 active。
+  - id: pol_no_invented_feature
+    summary: 没有的功能不编造
+    text: 库里没有个人中心、密聊、通话速记、企业名片、发版日、V网激活漏斗、管理员角色。这些问法不能用相近字段顶上。
   - id: pol_use_certified
     summary: 指标必须引用认证指标
-    text: 销售额、订单量、毛利额、毛利率、客单价、折扣率、销售目标达成率、毛利目标达成率必须使用认证指标中的对应 code，禁止在未见认证指标时自造口径。
+    text: 问数指标必须使用认证指标中的对应 code，禁止在未见认证指标时自造口径。

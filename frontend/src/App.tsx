@@ -7,6 +7,7 @@ import { ExpertSteps } from "./components/ExpertSteps";
 import { EvidenceAnchor } from "./components/EvidenceAnchor";
 import { AskCard } from "./components/AskCard";
 import { Md } from "./components/Md";
+import { LibraryPane, type LibraryKind } from "./components/LibraryPane";
 
 /** 兜底：旧措辞「该 Skill 视角下的主要原因」统一为「该专家的主要结论」。 */
 const fixTitle = (s?: string) =>
@@ -44,17 +45,22 @@ function supportNames(support: unknown, agents: Record<string, AgentCard>) {
   return ids.map((id) => agents[String(id)]?.skill_name || String(id)).join("、");
 }
 
+const STARTER_QUESTIONS = [
+  "2026年6月15日，移动办公日活是多少？",
+  "2026年1季度和2季度的移动办公月活是多少，变化的原因是什么？有什么策略？",
+];
+
 const METRIC_QUESTIONS = [
-  "2024年1月的销售额是多少？",
-  "2025年的订单量是多少？",
-  "2023年的毛利额是多少？",
-  "2024年3月的客单价是多少？",
+  "2026年6月30日，移动办公的注册企业数是多少？",
+  "2026年6月30日，浙江省的企业数、活跃企业数、活跃人数各是多少？",
+  "2026年6月30日，消息功能的日活是多少？",
+  "2026年6月，有多少人用过工作台？",
 ];
 const ANALYSIS_QUESTIONS = [
-  "2023年1季度和2季度的销售额是多少，变化的原因是什么？有什么策略？",
-  "2025年1季度和2季度的订单量是多少，变化的原因是什么？有什么策略？",
-  "2024年销售额相对2023年变化的原因是什么？有什么策略？",
-  "2025年上半年毛利额相对去年同期变化的原因是什么？有什么策略？",
+  "2026年1季度和2季度的移动办公月活是多少，变化的原因是什么？有什么策略？",
+  "2026年5月和6月各省活跃企业数的排名变化原因是什么？有什么策略？",
+  "2026年二季度新建企业数相对一季度变化的原因是什么？有什么策略？",
+  "2026年6月AI公务通信的使用企业数相对5月变化的原因是什么？有什么策略？",
 ];
 const CHAT_QUESTIONS = [
   "今天吃什么？",
@@ -72,7 +78,17 @@ function pickFollowups() {
 }
 
 function ontologyStatusText(on: boolean) {
-  return on ? "已开启本体知识访问" : "已关闭本体知识访问能力，Agent回答可信度降低";
+  return on ? "已开启知识编译" : "已关闭知识编译，Agent回答可信度降低";
+}
+
+/** 问数已经报告数值后，收口那一步的思考不再出现。后面还有正文或工具时保留。 */
+function hideReportedFinishThink(items: TimelineNode[]): TimelineNode[] {
+  const answerAt = items.reduce((at, node, i) => (node.kind === "answer" ? i : at), -1);
+  if (answerAt < 0) return items;
+  return items.filter((node, i) => {
+    if (node.kind !== "think" || i < answerAt) return true;
+    return items.slice(i + 1).some((next) => next.kind !== "think");
+  });
 }
 
 function ExpertFold({ agent }: { agent: AgentCard }) {
@@ -113,10 +129,10 @@ function TurnThread(props: PastTurn & {
   const mainSpoke = Boolean(summary) || !busy;
   const conclusionsReady = hasExperts && !stillRunning && mainSpoke;
   const strategyAt = strategyDispatchAt || 0;
-  const beforeNodes = useMemo(
-    () => (dispatchAt > 0 ? timeline.slice(0, dispatchAt) : timeline),
-    [timeline, dispatchAt],
-  );
+  const beforeNodes = useMemo(() => {
+    const slice = dispatchAt > 0 ? timeline.slice(0, dispatchAt) : timeline;
+    return dispatchAt > 0 ? slice : hideReportedFinishThink(slice);
+  }, [timeline, dispatchAt]);
   const midNodes = useMemo(
     () => (dispatchAt > 0 && strategyAt > dispatchAt ? timeline.slice(dispatchAt, strategyAt) : []),
     [timeline, dispatchAt, strategyAt],
@@ -163,7 +179,7 @@ function TurnThread(props: PastTurn & {
         </div>
       )}
       {!busy && !ontologyEnabled && (timeline.length > 0 || chatAnswer || summary || error) && (
-        <p className="warn-red">本轮回答未使用本体知识</p>
+        <p className="warn-red">本轮回答未使用知识编译</p>
       )}
       {tokens && (
         <p className="turn-tokens">
@@ -195,7 +211,16 @@ function TurnThread(props: PastTurn & {
       )}
       {!askCard && askStatus && <p className="ask-status">{askStatus}</p>}
       {statusOn != null && (
-        <p className={statusOn ? "ontology-banner on" : "ontology-banner off"}>{ontologyStatusText(statusOn)}</p>
+        <>
+          <p className={statusOn ? "ontology-banner on" : "ontology-banner off"}>{ontologyStatusText(statusOn)}</p>
+          {onPick && (
+            <div className="examples">
+              {STARTER_QUESTIONS.map((text) => (
+                <button key={text} type="button" onClick={() => onPick(text)}>{text}</button>
+              ))}
+            </div>
+          )}
+        </>
       )}
     </>
   );
@@ -206,6 +231,7 @@ export default function App() {
   const [question, setQuestion] = useState("");
   const [sideOpen, setSideOpen] = useState(true);
   const [ontologyOn, setOntologyOn] = useState(true);
+  const [panel, setPanel] = useState<LibraryKind | null>(null);
   const [round, setRound] = useState<{ q: string; ontologyEnabled: boolean } | null>(null);
   const [history, setHistory] = useState<PastTurn[]>([]);
   /** 当前这轮已经结束，并且需要在它末尾显示本体状态。下一轮不会自动继承。 */
@@ -215,6 +241,24 @@ export default function App() {
   const imeLock = useRef(false);
   const wasBusy = useRef(false);
   const toggledDuringRound = useRef(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const stickToBottom = useRef(true);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || !stickToBottom.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [q.timeline, q.summary, q.chatAnswer, q.logs, q.busy, q.tokens, history.length, round, followups]);
 
   useEffect(() => { q.loadModels(); }, []);
 
@@ -236,10 +280,16 @@ export default function App() {
   }, [q.busy, round]);
 
   const onOntology = (checked: boolean) => {
+    if (checked === ontologyOn) return;
     setOntologyOn(checked);
+    q.forgetMemory();
     if (!round) return;
     if (q.busy) toggledDuringRound.current = true;
     else setShowLiveStatus(true);
+  };
+
+  const togglePanel = (kind: LibraryKind) => {
+    setPanel((current) => (current === kind ? null : kind));
   };
 
   const submit = () => {
@@ -285,13 +335,13 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <div className="brand-block">
-          <div className="brand">智能问数</div>
+          <div className="brand">移动天枢智能问数平台</div>
           <label className="ontology-switch">
-            本体
+            知识编译
             <input
               type="checkbox"
               role="switch"
-              aria-label="本体"
+              aria-label="知识编译"
               checked={ontologyOn}
               disabled={q.busy}
               onChange={(e) => onOntology(e.target.checked)}
@@ -299,28 +349,35 @@ export default function App() {
           </label>
         </div>
         <div className="topbar-right">
+          <nav className="library-nav">
+            <button type="button" className={panel === "raw" ? "on" : ""} onClick={() => togglePanel("raw")}>原始数据</button>
+            <button type="button" className={panel === "knowledge" ? "on" : ""} onClick={() => togglePanel("knowledge")}>知识编译内容</button>
+            <button type="button" className={panel === "skills" ? "on" : ""} onClick={() => togglePanel("skills")}>Skill 介绍</button>
+          </nav>
           <ModelPicker models={q.models} model={q.model} onChange={q.setModel} disabled={q.busy} />
         </div>
       </header>
 
-      <div className="chat-layout">
+      <div className="workspace">
+      <div className={panel ? "chat-layout parked" : "chat-layout"}>
         {/* 主聊天流 */}
         <main className="chat-main">
-          <div className="msg-list">
+          <div className="msg-list" ref={listRef}>
             {history.length === 0 && !round && !q.busy && (
               <div className="welcome">
-                <h2>我是智能问数助手</h2>
-                <p>我能帮你查询23-25年中国新零售经营分析数据结果并进行分析，你可以试着问我。</p>
+                <h2>我是移动天枢数据飞轮助手</h2>
+                <p>我能帮你查询 2026 年上半年移动办公的注册企业、通讯录成员、活跃和消息、工作台使用情况，你可以试着问我。</p>
                 <p className={ontologyOn ? "ontology-banner on" : "ontology-banner off"}>{ontologyStatusText(ontologyOn)}</p>
                 <div className="examples">
-                  <button onClick={() => setQuestion("2025年的销售额是多少？")}>2025年的销售额是多少？</button>
-                  <button onClick={() => setQuestion("2025年1季度和2季度的销售额是多少，变化的原因是什么？有什么策略？")}>2025年1季度和2季度的销售额是多少，变化的原因是什么？有什么策略？</button>
+                  {STARTER_QUESTIONS.map((text) => (
+                    <button key={text} type="button" onClick={() => setQuestion(text)}>{text}</button>
+                  ))}
                 </div>
               </div>
             )}
 
             {history.map((h, i) => (
-              <TurnThread key={i} {...h} busy={false} statusOn={h.statusOn} />
+              <TurnThread key={i} {...h} busy={false} statusOn={h.statusOn} onPick={setQuestion} />
             ))}
 
             {round && (
@@ -387,6 +444,10 @@ export default function App() {
             </div>
           )}
         </aside>
+      </div>
+      {panel && (
+        <LibraryPane kind={panel} sessionId={q.sessionId} onClose={() => setPanel(null)} />
+      )}
       </div>
       {q.skillView && (
         <div className="skill-mask" onClick={q.closeSkill}>

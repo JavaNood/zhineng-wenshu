@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
 
 # ---- 路径 ----
-DATA_DIR = ROOT / os.getenv("DATA_DIR", "data/CN_Ecommerce_Ops")
+DATA_DIR = ROOT / os.getenv("DATA_DIR", "data/Tianshu_Flywheel")
 ONTOLOGY_DIR = ROOT / "ontology"
 SEMANTIC_DIR = ROOT / "semantic"
 SKILL_DIR = ROOT / "skills"

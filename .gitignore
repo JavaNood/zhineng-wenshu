@@ -12,6 +12,8 @@ frontend/dist/
 
 # 数据快照与会话临时文件
 runtime/
+# 用户日明细超过 GitHub 单文件 100MB，本地用 scripts/build_tianshu_data.py 生成
+data/Tianshu_Flywheel/fact_用户日.csv
 skills/_session/*/
 *.log
 

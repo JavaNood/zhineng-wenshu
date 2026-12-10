@@ -16,6 +16,7 @@ from .agents.orchestrator import orchestrate
 from .agents.fusion import build_fuse_ask, reply_error, run_fusion, run_rename
 from .skills.files import delete_session_dir, sweep_session_dirs
 from .skills.loader import get_skill
+from .library_view import knowledge_pack, list_tables, preview_table, skill_catalog
 
 app = FastAPI(title="智能问数 Demo")
 app.add_middleware(
@@ -173,6 +174,38 @@ def session_skill(session_id: str, skill_id: str):
         return JSONResponse({"error": "skill not found"}, status_code=404)
     text = Path(card["path"]).read_text(encoding="utf-8")
     return {"id": card["id"], "title": card.get("title") or card["id"], "text": text}
+
+
+@app.post("/api/session/{session_id}/forget")
+def forget_memory(session_id: str):
+    s = get_session(session_id)
+    if not s:
+        return JSONResponse({"error": "session not found"}, status_code=404)
+    s.cut_memory()
+    return {"ok": True}
+
+
+@app.get("/api/library/tables")
+def library_tables():
+    return {"tables": list_tables()}
+
+
+@app.get("/api/library/preview/{table_id}")
+def library_preview(table_id: str):
+    found = preview_table(table_id)
+    if not found:
+        return JSONResponse({"error": "unknown table"}, status_code=404)
+    return found
+
+
+@app.get("/api/library/knowledge")
+def library_knowledge():
+    return knowledge_pack()
+
+
+@app.get("/api/library/skills")
+def library_skills(session_id: str = ""):
+    return skill_catalog(session_id or None)
 
 
 @app.get("/api/session/{session_id}")

@@ -63,9 +63,9 @@ def worker_sys(ontology_enabled: bool) -> str:
         + str(PLAN_STEPS)
         + " 时，不要直接查询，先用 ```plan 追加步骤，下一回复再查。同一次回复里，查询不能多于还没执行的步骤。数已经够回答问题时，也可以不必做完每一步，直接写 ```conclusion。\n"
         "计划步骤只写要查的数据，不要把 resolve_certified_metric、read_sql_plan、describe_schema、read_entity 写成步骤。这些工具不占用计划勾选。\n"
-        "计划只写这个问题要回答的取数。技能里的其余下钻不是必做清单，和本题无关的不要写进计划。指标用问题点名的那个，技能里的销售额、毛利额只是例子。\n"
-        "问题要求的数已经取到后就写 ```conclusion，不必做完技能里的每一条。先用数据给出支撑判断，末尾以「## 该专家的主要结论」作为小标题。结论写判断和依据。多项数字对照时，可以用 Markdown 表格，也可以写成句子，由你判断哪种更好读，不必每次都画表。不要写「分析已完成」「没有剩余步骤」这类执行状态。\n"
-        "未成功执行过任何 SQL 之前，禁止输出 ```conclusion。不要调用 list_skills、dispatch、report、finish。\n"
+        "计划只写这个问题要回答的取数。技能里的其余下钻不是必做清单，和本题无关的不要写进计划。指标用问题点名的那个，技能里出现的指标名只是例子。\n"
+        "问题要求的数已经取到后就写 ```conclusion，不必做完技能里的每一条。先用数据给出支撑判断，末尾以「## 该专家的主要结论」作为小标题。结论写判断和依据。给用户看的企业活跃分组用中文：新增、活跃、沉默、短期流失、长期流失，不要写 new、active、inactive、temporarilyLost、chronicallyLost。多项数字对照时，可以用 Markdown 表格，也可以写成句子，由你判断哪种更好读，不必每次都画表。不要写「分析已完成」「没有剩余步骤」这类执行状态。\n"
+        "未成功执行过任何 SQL 之前，禁止输出 ```conclusion。不要调用 list_analyze_subagent、dispatch、report、finish。\n"
     )
     if ontology_enabled:
         body = (
@@ -103,8 +103,11 @@ def strategy_sys(ontology_enabled: bool) -> str:
         + " 步的整份计划不会收下。回复上限 "
         + str(STRATEGY_MAX_STEPS)
         + " 次。数已经够写建议时直接写 ```conclusion，末尾用「## 该专家的运营建议」。\n"
+        "建议写两到三则，每一则是一小段：先写动作方向，再写这个方向上可以落地的做法，并写上依据的数字。"
+        "动作要落到本技能能用的杠杆上，写出对谁、做什么。不写「加强运营」「提升活跃」这类没有对象和做法的话。"
+        "给用户看的企业活跃分组用中文：新增、活跃、沉默、短期流失、长期流失，不要写 new、active、inactive、temporarilyLost、chronicallyLost。\n"
         "计划步骤只写要核实的那个切分，不要把 resolve_certified_metric、read_sql_plan、describe_schema、read_entity 写成步骤。\n"
-        "不要调用 list_skills、dispatch、report、finish。\n"
+        "不要调用 list_analyze_subagent、dispatch、report、finish。\n"
     )
     if ontology_enabled:
         body = (
@@ -136,7 +139,7 @@ _STRATEGY_PLAN_ASK = (
     f"计划控制在 {STRATEGY_PLAN_SOFT} 步以内，最多 {STRATEGY_PLAN_STEPS} 步。"
     "超过这个上限的整份计划不会收下。已知总量不要再聚合。"
     "上游材料已经够写建议时，计划可以只有一步，下一步直接写 ```conclusion。"
-    "结论末尾用「## 该专家的运营建议」。没有上游数字或查询支撑的动作不写。"
+    "结论末尾用「## 该专家的运营建议」。写两到三则，每一则先写动作方向，再写具体做法，并写上依据的数字。没有上游数字或查询支撑的动作不写。"
 )
 
 
@@ -145,7 +148,7 @@ _PLAN_ASK = """先制定计划，不要写 SQL，不要调用工具，不要写�
 ```plan
 {"steps":[{"n":1,"action":"一句完整中文，写清查什么、口径、时间或范围"}]}
 ```
-计划控制在 """ + str(PLAN_SOFT) + """ 步以内，最多 """ + str(PLAN_STEPS) + """ 步。超过 """ + str(PLAN_STEPS) + """ 步的整份计划不会收下。每步只写一条即将执行的取数：指标、维度、时间或范围。不要把 resolve_certified_metric、read_sql_plan、describe_schema、read_entity 写成计划步骤。计划只保留这个问题要回答的取数，技能里和本题无关的下钻不要写进去。指标用问题点名的那个，技能里的销售额、毛利额只是例子。已知事实里已经有的总量不要再聚合。执行中可以再交 ```plan，新增、改写或删除尚未执行的步骤，总数仍不超过 """ + str(PLAN_STEPS) + """ 步。做完 """ + str(PLAN_SOFT) + """ 步后建议收拢；已经写在计划里的可以做完，也可以再追加到 """ + str(PLAN_STEPS) + """ 步。第 """ + str(PLAN_STEPS) + """ 步完成后只写结论。要放弃还没执行的步骤，单独输出一个 steps 为空数组的 ```plan。"""
+计划控制在 """ + str(PLAN_SOFT) + """ 步以内，最多 """ + str(PLAN_STEPS) + """ 步。超过 """ + str(PLAN_STEPS) + """ 步的整份计划不会收下。每步只写一条即将执行的取数：指标、维度、时间或范围。不要把 resolve_certified_metric、read_sql_plan、describe_schema、read_entity 写成计划步骤。计划只保留这个问题要回答的取数，技能里和本题无关的下钻不要写进去。指标用问题点名的那个，技能里出现的指标名只是例子。已知事实里已经有的总量不要再聚合。执行中可以再交 ```plan，新增、改写或删除尚未执行的步骤，总数仍不超过 """ + str(PLAN_STEPS) + """ 步。做完 """ + str(PLAN_SOFT) + """ 步后建议收拢；已经写在计划里的可以做完，也可以再追加到 """ + str(PLAN_STEPS) + """ 步。第 """ + str(PLAN_STEPS) + """ 步完成后只写结论。要放弃还没执行的步骤，单独输出一个 steps 为空数组的 ```plan。"""
 
 _TRUNCATED = "达到 step 上限，结论不完整（已中止，不伪造完成）。"
 _STALLED = "连续多轮没有新的查询结果，已停止该专家，不伪造结论。"

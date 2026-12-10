@@ -45,6 +45,7 @@ class Session:
         self.reply: dict | None = None
         self.ask: dict | None = None
         self.turns: list[dict] = []
+        self.memory_gen = 0
         self._open_turn()
 
     def begin_question(self, question: str, model: str, ontology_enabled: bool) -> None:
@@ -71,8 +72,18 @@ class Session:
             "analysis": "",
             "suggestions": "",
             "analyses": [],
+            "gen": self.memory_gen,
         })
         self._trim_turns()
+
+    def cut_memory(self) -> None:
+        """知识编译开关切换后，切换前的事实不再传给后面的问题。"""
+        self.memory_gen += 1
+        self._persist()
+
+    def _visible_turns(self) -> list[dict]:
+        gen = self.memory_gen
+        return [item for item in self.turns if item.get("gen", 0) == gen]
 
     def _trim_turns(self) -> None:
         filled = [item for item in self.turns if _turn_filled(item)]
@@ -130,15 +141,15 @@ class Session:
         self._persist()
 
     def prior_facts(self) -> list[dict]:
-        filled = [item for item in self.turns if _turn_filled(item)]
+        filled = [item for item in self._visible_turns() if _turn_filled(item)]
         return filled[-TURN_KEEP:]
 
     def has_prior_analysis(self) -> bool:
         """只认分析汇总或分析专家结论。寒暄回复不算。"""
-        return any(_has_analysis(item) for item in self.turns)
+        return any(_has_analysis(item) for item in self._visible_turns())
 
     def latest_analysis_context(self) -> dict:
-        for item in reversed(self.turns):
+        for item in reversed(self._visible_turns()):
             if _has_analysis(item):
                 return item
         return {}
@@ -170,6 +181,7 @@ class Session:
             "turn_tokens": self.turn_tokens,
             "ask": self.ask,
             "turns": self.turns,
+            "memory_gen": self.memory_gen,
         }
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
 
@@ -210,6 +222,7 @@ class Session:
             "turn_tokens": self.turn_tokens,
             "ask": self.ask,
             "turns": self.turns,
+            "memory_gen": self.memory_gen,
         }
 
 
